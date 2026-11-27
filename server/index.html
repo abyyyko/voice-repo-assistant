@@ -6,7 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.3 (連続会話・合言葉保存・WakeLock・無言10分で自動終了)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.4 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・文ごとにストリーミング読み上げ)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -86,16 +86,54 @@ if (rec) {
     busy = true; resetIdle();
     log("あなた", text); label("考え中…");
     const done = () => { busy = false; resetIdle(); listen(); };
-    try {
-      const r = await api("/ask", { repo: $("repo").value, text });
-      const answer = r.answer ?? r.error;
-      log("AI", answer);
-      if (!talking) return;
-      label("話してます…");
-      const u = new SpeechSynthesisUtterance(answer); u.lang = "ja-JP";
-      u.onend = u.onerror = done;   // 読み上げ終了後に自動で聞き直す
+    // 届いた文から順に読み上げる(speechSynthesis のキューに積む)
+    let pending = 0, finished = false, rest = "", full = "";
+    const finish = () => { if (finished && pending === 0) done(); };
+    const speak = (t) => {
+      t = t.trim();
+      if (!t || !talking) return;
+      pending++; label("話してます…");
+      const u = new SpeechSynthesisUtterance(t); u.lang = "ja-JP";
+      u.onend = u.onerror = () => { pending--; finish(); };
       speechSynthesis.speak(u);
-    } catch { log("エラー", "通信に失敗しました"); done(); }
+    };
+    const push = (d) => {
+      full += d; rest += d;
+      let m;
+      while ((m = rest.match(/^[\s\S]*?[。！？!?\n]+/))) { speak(m[0]); rest = rest.slice(m[0].length); }
+    };
+    try {
+      const res = await fetch("/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-token": $("tok").value },
+        body: JSON.stringify({ repo: $("repo").value, text }) });
+      if (!res.body || !(res.headers.get("content-type") || "").includes("ndjson")) {
+        const r = await res.json();
+        throw new Error(r.error || "error");
+      }
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      const line = (l) => {
+        if (!l.trim()) return;
+        const j = JSON.parse(l);
+        if (j.delta) push(j.delta);
+        if (j.error) { full += (full ? " " : "") + j.error; push(j.error); }
+      };
+      for (;;) {
+        const { value, done: end } = await reader.read();
+        if (value) buf += dec.decode(value, { stream: !end });
+        let i;
+        while ((i = buf.indexOf("\n")) >= 0) { line(buf.slice(0, i)); buf = buf.slice(i + 1); }
+        if (end) break;
+      }
+      line(buf);
+      speak(rest); rest = "";
+      log("AI", full.trim());
+      finished = true; finish();
+    } catch (err) {
+      log("エラー", err.message === "error" ? "通信に失敗しました" : err.message);
+      finished = true; if (pending === 0) done();
+    }
   };
 }
 </script>

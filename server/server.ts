@@ -42,12 +42,12 @@ function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
   return out;
 }
 
-function askAgent(repo: string, prompt: string): Promise<string> {
+function askAgent(repo: string, prompt: string, onDelta: (t: string) => void): Promise<void> {
   const s = sessions.get(repo);
   const cwd = path.join(ROOT, repo);
   const args = [
     "-p", prompt + "\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて）",
-    "--output-format", "json",
+    "--output-format", "stream-json",
     "--mode", "plan",  // 読み取り専用（書き込み・コマンド実行は拒否される）
     "--settings", JSON.stringify({ permissions: { deny: findSecrets(cwd).map((f) => `read_file(${f})`) } }),
     ...(s ? ["--conversation", s.id] : []),
@@ -55,18 +55,28 @@ function askAgent(repo: string, prompt: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const p = spawn("agy", args, { cwd, env: { ...process.env } });
     const timer = setTimeout(() => p.kill("SIGKILL"), TIMEOUT_MS);
-    let out = "", err = "";
-    p.stdout.on("data", (d) => (out += d));
-    p.stderr.on("data", (d) => (err += d));
+    let buf = "", err = "", ok = false;
+    const handle = (line: string) => {
+      let e: any;
+      try { e = JSON.parse(line); } catch { return; }
+      const d = e.step_update;
+      if (e.event === "step_update" && d?.step_type === "agent_response" && d.text_delta) onDelta(d.text_delta);
+      if (e.event === "result" && e.result?.status === "SUCCESS") {
+        ok = true;
+        sessions.set(repo, { id: e.result.conversation_id });
+      }
+    };
+    p.stdout.on("data", (c) => {
+      buf += c;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) { handle(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    });
+    p.stderr.on("data", (c) => (err += c));
     p.on("error", (e) => { clearTimeout(timer); reject(e); });
     p.on("close", (code) => {
       clearTimeout(timer);
-      try {
-        const r = JSON.parse(out);
-        if (code !== 0 || r.status !== "SUCCESS") throw new Error(r.status);
-        sessions.set(repo, { id: r.conversation_id });
-        resolve(String(r.response).trim());
-      } catch { reject(new Error(err || "failed or timeout")); }
+      if (buf.trim()) handle(buf);
+      if (code === 0 && ok) resolve(); else reject(new Error(err || "failed or timeout"));
     });
   });
 }
@@ -107,8 +117,11 @@ https.createServer(
         if (++count > DAILY_LIMIT) return json(res, 429, { error: "今日の上限です" });
         if (busy) return json(res, 409, { error: "処理中です" });
         busy = true;
-        try { json(res, 200, { answer: await askAgent(repo, String(text)) }); }
-        catch { json(res, 500, { error: "失敗しました" }); }
+        res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
+        try {
+          await askAgent(repo, String(text), (t) => res.write(JSON.stringify({ delta: t }) + "\n"));
+          res.end(JSON.stringify({ done: true }) + "\n");
+        } catch { res.end(JSON.stringify({ error: "失敗しました" }) + "\n"); }
         finally { busy = false; }
         return;
       }
