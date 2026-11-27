@@ -6,7 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.2 (連続会話・合言葉保存・WakeLock)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.3 (連続会話・合言葉保存・WakeLock・無言10分で自動終了)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -55,18 +55,26 @@ const listen = () => {
   if (!talking || busy) return;
   try { rec.start(); label("聞いてます…(タップで終了)"); } catch {}
 };
+// 無言が10分続いたら自動で会話を終了する(発話するたびにタイマーをリセット)
+const IDLE_MS = 10 * 60_000;
+let idleTimer = null;
+const resetIdle = () => {
+  clearTimeout(idleTimer);
+  if (talking) idleTimer = setTimeout(() => { log("システム", "無言が10分続いたので終了しました"); stopTalking(); }, IDLE_MS);
+};
 const stopTalking = () => {
-  talking = false; busy = false;
+  talking = false; busy = false; clearTimeout(idleTimer);
   rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
 };
 label("🎤 会話を始める");
 $("btn").onclick = () => {
   if (!rec) return;
   if (talking) return stopTalking();
-  talking = true; keepAwake(true); listen();
+  talking = true; keepAwake(true); resetIdle(); listen();
 };
 if (rec) {
   // 無音などで認識が終わったら、会話中なら聞き直す
+  rec.onspeechstart = resetIdle;
   rec.onend = () => { if (talking && !busy) setTimeout(listen, 300); };
   rec.onerror = (e) => {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -75,9 +83,9 @@ if (rec) {
   };
   rec.onresult = async (e) => {
     const text = e.results[0][0].transcript;
-    busy = true;
+    busy = true; resetIdle();
     log("あなた", text); label("考え中…");
-    const done = () => { busy = false; listen(); };
+    const done = () => { busy = false; resetIdle(); listen(); };
     try {
       const r = await api("/ask", { repo: $("repo").value, text });
       const answer = r.answer ?? r.error;
