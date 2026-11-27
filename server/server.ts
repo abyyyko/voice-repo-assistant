@@ -54,7 +54,7 @@ function askClaude(repo: string, prompt: string): Promise<string> {
   });
 }
 
-const html = fs.readFileSync(new URL("./index.html", import.meta.url));
+const htmlUrl = new URL("./index.html", import.meta.url);  // リクエストごとに読み直す(再起動不要)
 const json = (res: any, code: number, obj: unknown) => {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(JSON.stringify(obj));
@@ -66,8 +66,8 @@ https.createServer(
     try {
       const ip = req.socket.remoteAddress ?? "";
       if (req.method === "GET" && req.url === "/") {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        return res.end(html);
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+        return res.end(fs.readFileSync(htmlUrl));
       }
       if (!checkToken(ip, req.headers["x-token"])) return json(res, 401, { error: "unauthorized" });
 

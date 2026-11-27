@@ -6,6 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.2 (連続会話・合言葉保存・WakeLock)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -16,8 +17,9 @@ const api = (url, body) => fetch(url, {
 const log = (who, s) => { const p = document.createElement("p"); p.textContent = `${who}: ${s}`; $("log").prepend(p); };
 
 $("load").onclick = async () => {
-  const list = await api("/repos");
-  if (!Array.isArray(list)) { localStorage.removeItem("tok"); return log("エラー", "接続できません(合言葉を確認してください)"); }
+  let list;
+  try { list = await api("/repos"); } catch { return log("エラー", "サーバーに届きません"); }
+  if (!Array.isArray(list)) return log("エラー", "接続できません(合言葉の間違い、再起動中、またはロック中の可能性)");
   localStorage.setItem("tok", $("tok").value);   // 成功した合言葉だけ保存
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
 };
