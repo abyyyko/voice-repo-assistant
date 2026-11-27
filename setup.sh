@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# 一括セットアップ。普段のユーザーで実行する（内部で sudo を使う）。
+#   ./setup.sh                      # 対話で聞く
+#   GH_TOKEN=... REPOS="you/a you/b" ./setup.sh   # 非対話
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# --- 入力 ---
+if [ -z "${GH_TOKEN:-}" ]; then read -rsp "GitHub 読み取り専用トークン: " GH_TOKEN; echo; fi
+if [ -z "${REPOS:-}" ]; then read -rp "リポジトリ(スペース区切り 例: you/a you/b): " REPOS; fi
+: "${GH_TOKEN:?}" "${REPOS:?}"
+
+# --- LAN情報を自動検出 ---
+LAN_IP="${LAN_IP:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}"
+LAN_CIDR="${LAN_CIDR:-$(echo "$LAN_IP" | awk -F. '{print $1"."$2".0.0/16"}')}"
+echo "LAN IP: $LAN_IP / 許可範囲: $LAN_CIDR"
+
+# --- 依存の導入 ---
+command -v mkcert >/dev/null || sudo apt-get install -y mkcert libnss3-tools
+true
+
+# --- 専用ユーザーとファイル配置 ---
+id voicebot >/dev/null 2>&1 || sudo useradd -m -s /bin/bash voicebot
+sudo chmod 700 /home/voicebot
+sudo install -d -o voicebot -g voicebot -m 700 /home/voicebot/server /home/voicebot/repos
+sudo install -o voicebot -g voicebot -m 600 "$HERE/server/server.ts" "$HERE/server/index.html" /home/voicebot/server/
+
+# --- クローン（--depth 1、push禁止）---
+sudo -iu voicebot env GH_TOKEN="$GH_TOKEN" REPOS="$REPOS" bash <<'EOF'
+set -euo pipefail
+git config --global credential.helper store
+umask 077
+echo "https://x-access-token:${GH_TOKEN}@github.com" > ~/.git-credentials
+cd ~/repos
+for r in $REPOS; do
+  n="$(basename "$r")"
+  [ -d "$n" ] || git clone --depth 1 "https://github.com/$r.git"
+  git -C "$n" remote set-url --push origin no_push
+done
+EOF
+# .env 禁止はユーザー設定に置く（リポジトリ内だと同期の reset --hard で消えるため）
+sudo install -d -o voicebot -g voicebot -m 700 /home/voicebot/.claude
+sudo install -o voicebot -g voicebot -m 600 "$HERE/claude-settings.json" /home/voicebot/.claude/settings.json
+
+# --- voicebot 用に Claude Code を導入（公式インストーラ）---
+sudo -iu voicebot bash -c 'command -v claude >/dev/null || [ -x ~/.local/bin/claude ] || curl -fsSL https://claude.ai/install.sh | bash'
+
+# --- voicebot からも使える Node を /usr/local に導入（公式tarball・チェックサム検証）---
+if [ ! -x /usr/local/bin/node ]; then
+  NV="v24.22.1"; case "$(uname -m)" in x86_64) A=x64;; aarch64) A=arm64;; *) echo "未対応のCPU"; exit 1;; esac
+  T="node-$NV-linux-$A.tar.xz"; N="$(mktemp -d)"
+  curl -fsSL "https://nodejs.org/dist/$NV/$T" -o "$N/$T"
+  curl -fsSL "https://nodejs.org/dist/$NV/SHASUMS256.txt" -o "$N/SUMS"
+  (cd "$N" && grep " $T\$" SUMS | sha256sum -c -)
+  sudo tar -xJf "$N/$T" -C /usr/local --strip-components=1 --no-same-owner
+  rm -rf "$N"
+fi
+
+# --- 証明書（ルート鍵は普段のユーザーのまま）---
+mkcert -install
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+mkcert -key-file "$W/key.pem" -cert-file "$W/cert.pem" "$LAN_IP"
+sudo install -o voicebot -g voicebot -m 600 "$W/key.pem" "$W/cert.pem" /home/voicebot/server/
+
+# --- 合言葉を自動生成（再実行時は既存を維持）---
+if ! sudo test -f /etc/voicebot.env; then
+  echo "TOKEN=$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)" | sudo tee /etc/voicebot.env >/dev/null
+  sudo chmod 600 /etc/voicebot.env
+fi
+
+# --- systemd: 同期タイマー + サーバー常駐 ---
+sudo install -m 644 "$HERE"/systemd/voice-sync.service "$HERE"/systemd/voice-sync.timer "$HERE"/systemd/voicebot.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now voice-sync.timer voicebot.service
+
+# --- ファイアウォール ---
+sudo ufw allow from "$LAN_CIDR" to any port 8443 proto tcp
+
+# --- Claude Code ログイン（唯一の手動操作）---
+if ! sudo test -d /home/voicebot/.claude; then
+  echo; echo "=== voicebot で Claude Code にログインしてください（ログイン後 /exit）==="
+  sudo -iu voicebot claude || true
+  sudo systemctl restart voicebot.service
+fi
+
+# --- ルート証明書をスマホへ（rootCA.pem だけを一時配信。鍵は配らない）---
+CA="$(mkcert -CAROOT)/rootCA.pem"
+S="$(mktemp -d)"; cp "$CA" "$S/rootCA.pem"
+echo; echo "スマホのブラウザで次を開いて証明書を入れ、信頼設定してください:"
+echo "  http://$LAN_IP:8000/rootCA.pem"
+command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "http://$LAN_IP:8000/rootCA.pem" || true
+echo "(入れ終わったら Ctrl+C)"
+sudo ufw allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null
+trap 'sudo ufw delete allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null; rm -rf "$S" "$W"' EXIT
+(cd "$S" && python3 -m http.server 8000 --bind "$LAN_IP") || true
+
+echo
+echo "完了。スマホで https://$LAN_IP:8443 を開いてください。"
+echo "合言葉:  $(sudo grep TOKEN= /etc/voicebot.env | cut -d= -f2)"

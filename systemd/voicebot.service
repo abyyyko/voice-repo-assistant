@@ -1,0 +1,18 @@
+[Unit]
+Description=Voice x Claude Code repo reader
+After=network-online.target
+
+[Service]
+User=voicebot
+WorkingDirectory=/home/voicebot/server
+EnvironmentFile=/etc/voicebot.env
+Environment=PATH=/home/voicebot/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/node server.ts
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/voicebot
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

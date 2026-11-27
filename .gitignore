@@ -1,0 +1,14 @@
+# 秘密情報・鍵
+.env
+.env.*
+*.pem
+*.key
+*.crt
+secrets/
+rootCA*
+.git-credentials
+
+# その他
+node_modules/
+*.log
+.claude/settings.local.json

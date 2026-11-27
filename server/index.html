@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<input id="tok" type="password" placeholder="合言葉">
+<button id="load">接続</button>
+<select id="repo"></select>
+<button id="reset">新しい話題</button>
+<button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
+<div id="log"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const api = (url, body) => fetch(url, {
+  method: body ? "POST" : "GET",
+  headers: { "Content-Type": "application/json", "x-token": $("tok").value },
+  body: body && JSON.stringify(body) }).then((r) => r.json());
+const log = (who, s) => { const p = document.createElement("p"); p.textContent = `${who}: ${s}`; $("log").prepend(p); };
+
+$("load").onclick = async () => {
+  const list = await api("/repos");
+  if (!Array.isArray(list)) { localStorage.removeItem("tok"); return log("エラー", "接続できません(合言葉を確認してください)"); }
+  localStorage.setItem("tok", $("tok").value);   // 成功した合言葉だけ保存
+  $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
+};
+// 保存済みの合言葉があれば自動で接続
+const saved = localStorage.getItem("tok");
+if (saved) { $("tok").value = saved; $("load").click(); }
+$("reset").onclick = () => api("/reset", { repo: $("repo").value }).then(() => log("システム", "リセットしました"));
+
+// 画面が暗くなって読み上げが止まるのを防ぐ (Screen Wake Lock。https/localhost のみ)
+let lock = null, wantLock = false;
+const keepAwake = async (on) => {
+  wantLock = on;
+  if (!on) { lock?.release().catch(() => {}); lock = null; return; }
+  if (lock || !("wakeLock" in navigator)) return;
+  try {
+    lock = await navigator.wakeLock.request("screen");
+    lock.addEventListener("release", () => { lock = null; });
+  } catch {}
+};
+// タブが戻ったとき、ロックが自動解除されていたら取り直す
+document.addEventListener("visibilitychange", () => {
+  if (wantLock && document.visibilityState === "visible") keepAwake(true);
+});
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) log("エラー", "このブラウザは音声認識に対応していません");
+const rec = SR ? new SR() : null;
+if (rec) rec.lang = "ja-JP";
+// 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
+let talking = false, busy = false;
+const label = (t) => { $("btn").textContent = t; };
+const listen = () => {
+  if (!talking || busy) return;
+  try { rec.start(); label("聞いてます…(タップで終了)"); } catch {}
+};
+const stopTalking = () => {
+  talking = false; busy = false;
+  rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
+};
+label("🎤 会話を始める");
+$("btn").onclick = () => {
+  if (!rec) return;
+  if (talking) return stopTalking();
+  talking = true; keepAwake(true); listen();
+};
+if (rec) {
+  // 無音などで認識が終わったら、会話中なら聞き直す
+  rec.onend = () => { if (talking && !busy) setTimeout(listen, 300); };
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+      log("エラー", "マイクが許可されていません"); stopTalking();
+    }
+  };
+  rec.onresult = async (e) => {
+    const text = e.results[0][0].transcript;
+    busy = true;
+    log("あなた", text); label("考え中…");
+    const done = () => { busy = false; listen(); };
+    try {
+      const r = await api("/ask", { repo: $("repo").value, text });
+      const answer = r.answer ?? r.error;
+      log("Claude", answer);
+      if (!talking) return;
+      label("話してます…");
+      const u = new SpeechSynthesisUtterance(answer); u.lang = "ja-JP";
+      u.onend = u.onerror = done;   // 読み上げ終了後に自動で聞き直す
+      speechSynthesis.speak(u);
+    } catch { log("エラー", "通信に失敗しました"); done(); }
+  };
+}
+</script>
