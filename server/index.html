@@ -89,7 +89,7 @@ if (rec) {
     try {
       const r = await api("/ask", { repo: $("repo").value, text });
       const answer = r.answer ?? r.error;
-      log("Claude", answer);
+      log("AI", answer);
       if (!talking) return;
       label("話してます…");
       const u = new SpeechSynthesisUtterance(answer); u.lang = "ja-JP";

@@ -38,12 +38,13 @@ for r in $REPOS; do
   git -C "$n" remote set-url --push origin no_push
 done
 EOF
-# .env 禁止はユーザー設定に置く（リポジトリ内だと同期の reset --hard で消えるため）
-sudo install -d -o voicebot -g voicebot -m 700 /home/voicebot/.claude
-sudo install -o voicebot -g voicebot -m 600 "$HERE/claude-settings.json" /home/voicebot/.claude/settings.json
-
-# --- voicebot 用に Claude Code を導入（公式インストーラ）---
-sudo -iu voicebot bash -c 'command -v claude >/dev/null || [ -x ~/.local/bin/claude ] || curl -fsSL https://claude.ai/install.sh | bash'
+# --- voicebot 用に agy を導入（実行ユーザーの agy をコピー。.env 禁止はサーバー側が実行時に付与する）---
+if ! sudo -iu voicebot bash -c 'command -v agy >/dev/null || [ -x ~/.local/bin/agy ]'; then
+  AGY_SRC="$(command -v agy || true)"
+  [ -n "$AGY_SRC" ] || { echo "agy が見つかりません。先に agy をインストールしてください"; exit 1; }
+  sudo install -d -o voicebot -g voicebot -m 755 /home/voicebot/.local/bin
+  sudo install -o voicebot -g voicebot -m 755 "$(readlink -f "$AGY_SRC")" /home/voicebot/.local/bin/agy
+fi
 
 # --- voicebot からも使える Node を /usr/local に導入（公式tarball・チェックサム検証）---
 if [ ! -x /usr/local/bin/node ]; then
@@ -76,10 +77,10 @@ sudo systemctl enable --now voice-sync.timer voicebot.service
 # --- ファイアウォール ---
 sudo ufw allow from "$LAN_CIDR" to any port 8443 proto tcp
 
-# --- Claude Code ログイン（唯一の手動操作）---
-if ! sudo test -d /home/voicebot/.claude; then
-  echo; echo "=== voicebot で Claude Code にログインしてください（ログイン後 /exit）==="
-  sudo -iu voicebot claude || true
+# --- agy ログイン（唯一の手動操作）---
+if ! sudo test -f /home/voicebot/.gemini/oauth_creds.json; then
+  echo; echo "=== voicebot で agy にログインしてください（ログイン後 /exit）==="
+  sudo -iu voicebot agy || true
   sudo systemctl restart voicebot.service
 fi
 

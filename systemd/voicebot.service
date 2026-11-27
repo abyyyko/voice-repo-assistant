@@ -1,5 +1,5 @@
 [Unit]
-Description=Voice x Claude Code repo reader
+Description=Voice x agy repo reader
 After=network-online.target
 
 [Service]

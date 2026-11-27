@@ -11,7 +11,7 @@ const PORT = Number(process.env.PORT ?? 8443);
 const TIMEOUT_MS = 120_000;
 const DAILY_LIMIT = 200;
 
-const sessions = new Map<string, { id: string; started: boolean }>();
+const sessions = new Map<string, { id: string }>();
 let busy = false, today = "", count = 0;
 const fails = new Map<string, { n: number; until: number }>();
 
@@ -29,18 +29,31 @@ function checkToken(ip: string, t: unknown): boolean {
   return false;
 }
 
-function askClaude(repo: string, prompt: string): Promise<string> {
-  let s = sessions.get(repo);
-  if (!s) { s = { id: crypto.randomUUID(), started: false }; sessions.set(repo, s); }
+// agy の deny ルールはワイルドカード不可（絶対パス完全一致のみ）なので、機密ファイルを列挙して渡す
+function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
+  if (depth > 8) return [];
+  const out: string[] = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === ".git" || e.name === "node_modules") continue;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...findSecrets(full, inSecrets || e.name === "secrets", depth + 1));
+    else if (inSecrets || e.name === ".env" || e.name.startsWith(".env.")) out.push(full);
+  }
+  return out;
+}
+
+function askAgent(repo: string, prompt: string): Promise<string> {
+  const s = sessions.get(repo);
+  const cwd = path.join(ROOT, repo);
   const args = [
     "-p", prompt + "\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて）",
-    "--output-format", "text",
-    "--allowedTools", "Read,Grep,Glob",
-    "--disallowedTools", "Bash,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch",
-    ...(s.started ? ["--resume", s.id] : ["--session-id", s.id]),
+    "--output-format", "json",
+    "--mode", "plan",  // 読み取り専用（書き込み・コマンド実行は拒否される）
+    "--settings", JSON.stringify({ permissions: { deny: findSecrets(cwd).map((f) => `read_file(${f})`) } }),
+    ...(s ? ["--conversation", s.id] : []),
   ];
   return new Promise((resolve, reject) => {
-    const p = spawn("claude", args, { cwd: path.join(ROOT, repo), env: { ...process.env } });
+    const p = spawn("agy", args, { cwd, env: { ...process.env } });
     const timer = setTimeout(() => p.kill("SIGKILL"), TIMEOUT_MS);
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d));
@@ -48,8 +61,12 @@ function askClaude(repo: string, prompt: string): Promise<string> {
     p.on("error", (e) => { clearTimeout(timer); reject(e); });
     p.on("close", (code) => {
       clearTimeout(timer);
-      if (code === 0) { s!.started = true; resolve(out.trim()); }
-      else reject(new Error(err || "timeout"));
+      try {
+        const r = JSON.parse(out);
+        if (code !== 0 || r.status !== "SUCCESS") throw new Error(r.status);
+        sessions.set(repo, { id: r.conversation_id });
+        resolve(String(r.response).trim());
+      } catch { reject(new Error(err || "failed or timeout")); }
     });
   });
 }
@@ -90,7 +107,7 @@ https.createServer(
         if (++count > DAILY_LIMIT) return json(res, 429, { error: "今日の上限です" });
         if (busy) return json(res, 409, { error: "処理中です" });
         busy = true;
-        try { json(res, 200, { answer: await askClaude(repo, String(text)) }); }
+        try { json(res, 200, { answer: await askAgent(repo, String(text)) }); }
         catch { json(res, 500, { error: "失敗しました" }); }
         finally { busy = false; }
         return;
