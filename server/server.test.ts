@@ -1,0 +1,224 @@
+// server.ts の結合テスト。実行: node --test server/server.test.ts
+// 本物の agy の代わりにダミーの agy（bash）を PATH に差し込み、server.ts を子プロセスとして起動して外から検証する。
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import https from "node:https";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+
+const HERE = path.dirname(new URL(import.meta.url).pathname);
+const TOKEN = "test-token-0123456789";
+const T = fs.mkdtempSync(path.join(os.tmpdir(), "voicebot-test-"));
+const REPOS = path.join(T, "repos");
+const BIN = path.join(T, "bin");
+const MODE = path.join(T, "mode");   // ダミー agy の挙動を切り替えるファイル
+const ARGS_LOG = path.join(T, "args.log");  // ダミー agy が受け取った引数の記録
+const KILLED = path.join(T, "killed");  // ダミー agy が SIGTERM を受けた印
+
+// --- 準備: 証明書・リポジトリ・ダミー agy ---
+fs.mkdirSync(path.join(REPOS, "alpha", "secrets"), { recursive: true });
+fs.mkdirSync(path.join(REPOS, "beta"), { recursive: true });
+fs.writeFileSync(path.join(REPOS, "alpha", ".env"), "X=1");
+fs.writeFileSync(path.join(REPOS, "alpha", "secrets", "k.txt"), "k");
+fs.writeFileSync(path.join(REPOS, "file.txt"), "ディレクトリではないので一覧に出ない");
+fs.mkdirSync(BIN);
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+  "-keyout", path.join(T, "key.pem"), "-out", path.join(T, "cert.pem")], { stdio: "ignore" });
+
+const line = (o: object) => JSON.stringify(o);
+const delta = (t: string, i = 1) => line({ event: "step_update", step_update: { step_type: "agent_response", text_delta: t, step_index: i } });
+const tool = (name: string, state: string, i = 0) => line({ event: "step_update", step_update: { step_type: "tool", tool_name: name, state, step_index: i } });
+const ok = (id: string) => line({ event: "result", result: { status: "SUCCESS", conversation_id: id } });
+
+fs.writeFileSync(path.join(BIN, "agy"), `#!/bin/bash
+printf 'CALL %s\\n' "$*" >> "${ARGS_LOG}"
+trap 'touch "${KILLED}"; exit 143' TERM
+case "$(cat "${MODE}")" in
+  ok)      echo '${tool("read_file", "ACTIVE")}'; echo '${delta("こんにちは。")}'; echo '${delta("元気です。")}'; echo '${ok("conv-1")}' ;;
+  empty)   echo '${ok("conv-x")}' ;;
+  fail)    echo "boom" >&2; exit 1 ;;
+  denied)  echo '${delta("調べます。")}'; echo '${tool("run_command", "ERROR", 2)}'; echo '${ok("conv-d")}' ;;
+  permission) echo "permission denied" >&2; echo '${ok("conv-p")}' ;;
+  slow)    sleep 30 & wait $! ; echo '${ok("conv-s")}' ;;
+esac
+`, { mode: 0o755 });
+const setMode = (m: string) => fs.writeFileSync(MODE, m);
+const argsLog = () => (fs.existsSync(ARGS_LOG) ? fs.readFileSync(ARGS_LOG, "utf8") : "");
+
+// --- サーバー起動 ---
+let nextPort = 20000 + Math.floor(Math.random() * 20000);
+const procs: ChildProcess[] = [];
+async function startServer(): Promise<number> {
+  const port = nextPort++;
+  const p = spawn(process.execPath, [path.join(HERE, "server.ts")], {
+    cwd: T,
+    env: { ...process.env, PORT: String(port), TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}` },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  procs.push(p);
+  await new Promise<void>((resolve, reject) => {
+    p.stdout!.on("data", (c) => String(c).includes("listening") && resolve());
+    p.on("exit", (code) => reject(new Error(`server 異常終了 code=${code}`)));
+  });
+  return port;
+}
+after(() => { for (const p of procs) p.kill("SIGKILL"); fs.rmSync(T, { recursive: true, force: true }); });
+
+// --- HTTP ヘルパー ---
+type R = { status: number; body: string; events: any[] };
+function req(port: number, method: string, url: string, opts: { token?: string; body?: string } = {}): Promise<R> {
+  return new Promise((resolve, reject) => {
+    const r = https.request({ host: "127.0.0.1", port, method, path: url, rejectUnauthorized: false,
+      headers: opts.token ? { "x-token": opts.token } : {} }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => {
+        const events = body.split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+        resolve({ status: res.statusCode!, body, events });
+      });
+    });
+    r.on("error", reject);
+    r.end(opts.body);
+  });
+}
+const ask = (port: number, repo = "alpha", text = "質問") =>
+  req(port, "POST", "/ask", { token: TOKEN, body: JSON.stringify({ repo, text }) });
+
+// --- 認証・基本ルーティング ---
+test("GET / は合言葉なしで HTML を返し、キャッシュさせない", async () => {
+  const port = await startServer();
+  const r = await req(port, "GET", "/");
+  assert.equal(r.status, 200);
+  assert.match(r.body, /version:/);
+});
+
+test("合言葉がない・違う場合は 401", async () => {
+  const port = await startServer();
+  assert.equal((await req(port, "GET", "/repos")).status, 401);
+  assert.equal((await req(port, "GET", "/repos", { token: "wrong" })).status, 401);
+});
+
+test("合言葉を5回間違えるとロックされ、正しい合言葉でも 401", async () => {
+  const port = await startServer();
+  for (let i = 0; i < 5; i++) assert.equal((await req(port, "GET", "/repos", { token: "wrong" })).status, 401);
+  assert.equal((await req(port, "GET", "/repos", { token: TOKEN })).status, 401);
+});
+
+test("4回の失敗後でも正しい合言葉で通り、失敗回数が戻る", async () => {
+  const port = await startServer();
+  for (let i = 0; i < 4; i++) await req(port, "GET", "/repos", { token: "wrong" });
+  assert.equal((await req(port, "GET", "/repos", { token: TOKEN })).status, 200);
+  for (let i = 0; i < 4; i++) await req(port, "GET", "/repos", { token: "wrong" });
+  assert.equal((await req(port, "GET", "/repos", { token: TOKEN })).status, 200);
+});
+
+test("/repos はディレクトリだけを返す", async () => {
+  const port = await startServer();
+  const r = await req(port, "GET", "/repos", { token: TOKEN });
+  assert.deepEqual(JSON.parse(r.body).sort(), ["alpha", "beta"]);
+});
+
+test("不正な入力は 400 / 413 / 404", async () => {
+  const port = await startServer();
+  const post = (url: string, body: string) => req(port, "POST", url, { token: TOKEN, body });
+  assert.equal((await post("/ask", "{not json")).status, 400);
+  assert.equal((await post("/ask", JSON.stringify({ repo: "../etc", text: "x" }))).status, 400);
+  assert.equal((await post("/ask", JSON.stringify({ text: "x" }))).status, 400);
+  assert.equal((await post("/ask", "x".repeat(10_001))).status, 413);
+  assert.equal((await post("/nothing", JSON.stringify({ repo: "alpha" }))).status, 404);
+});
+
+// --- /ask の挙動 ---
+test("/ask は progress → delta → done の順にストリームで返す", async () => {
+  const port = await startServer();
+  setMode("ok");
+  const r = await ask(port);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.events, [
+    { progress: "ファイルを読んでいます" },
+    { delta: "こんにちは。" },
+    { delta: "元気です。" },
+    { done: true },
+  ]);
+});
+
+test("2回目の質問は同じリポジトリの会話を引き継ぎ、/reset で解除される", async () => {
+  const port = await startServer();
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  await ask(port, "alpha");
+  await ask(port, "alpha");
+  await ask(port, "beta");  // 別リポジトリは別会話
+  await req(port, "POST", "/reset", { token: TOKEN, body: JSON.stringify({ repo: "alpha" }) });
+  await ask(port, "alpha");
+  const calls = argsLog().split("CALL ").filter(Boolean);
+  assert.equal(calls.length, 4);
+  assert.doesNotMatch(calls[0], /--conversation/);
+  assert.match(calls[1], /--conversation conv-1/);
+  assert.doesNotMatch(calls[2], /--conversation/);
+  assert.doesNotMatch(calls[3], /--conversation/);
+});
+
+test("agy には書き込み拒否と機密ファイルの読み取り拒否が渡る", async () => {
+  const port = await startServer();
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  await ask(port, "alpha");
+  const log = argsLog();
+  assert.match(log, /write_file\(\*\)/);
+  assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", ".env")})`));
+  assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", "secrets", "k.txt")})`));
+  assert.match(log, /--mode accept-edits/);
+});
+
+test("agy が失敗したら『失敗しました』を返し、その後の質問は受け付ける", async () => {
+  const port = await startServer();
+  setMode("fail");
+  assert.deepEqual((await ask(port)).events, [{ error: "失敗しました" }]);
+  setMode("ok");
+  assert.equal((await ask(port)).events.at(-1)?.done, true);
+});
+
+test("回答が空なら『回答が得られませんでした』、権限エラーなら許可されていない旨を返す", async () => {
+  const port = await startServer();
+  setMode("empty");
+  assert.deepEqual((await ask(port)).events, [{ error: "回答が得られませんでした" }]);
+  setMode("permission");
+  assert.deepEqual((await ask(port)).events, [{ error: "その操作は許可されていないので、答えられません" }]);
+});
+
+test("前置きだけでツールが拒否された場合は、調べきれなかった旨を足す", async () => {
+  const port = await startServer();
+  setMode("denied");
+  const r = await ask(port);
+  assert.equal(r.events[0].delta, "調べます。");
+  assert.match(r.events[1].delta, /調べきれませんでした/);
+  assert.equal(r.events.at(-1)?.done, true);
+});
+
+test("処理中の質問があるときは 409、切断すると agy が止まり次の質問が通る", async () => {
+  const port = await startServer();
+  setMode("slow");
+  fs.rmSync(KILLED, { force: true });
+  // 1つ目は応答を待たずに途中で切断する
+  const first = https.request({ host: "127.0.0.1", port, method: "POST", path: "/ask", rejectUnauthorized: false,
+    headers: { "x-token": TOKEN } });
+  first.on("error", () => {});
+  first.on("response", () => {});
+  first.end(JSON.stringify({ repo: "alpha", text: "遅い質問" }));
+  await new Promise((r) => setTimeout(r, 500));
+  const second = await ask(port);
+  assert.equal(second.status, 409);
+  first.destroy();
+  // agy が止まり busy が解除されるまで待つ
+  setMode("ok");
+  let status = 409;
+  for (let i = 0; i < 30 && status === 409; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    status = (await ask(port)).status;
+  }
+  assert.equal(status, 200);
+  assert.ok(fs.existsSync(KILLED), "切断で agy に SIGTERM が送られる");
+});

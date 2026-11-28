@@ -14,6 +14,7 @@
 | `server/index.html` | スマホ用の画面。音声認識・読み上げ・`version:` 表示を含む |
 | `server/repo-history` | agy に許可する読み取り専用の git 履歴ラッパー（root 所有で配置） |
 | `server/repo-history.test.sh` | `repo-history` の単体テスト |
+| `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
 | `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期） |
 | `setup.sh` / `deploy.sh` / `serve-ca.sh` | 初期構築・更新反映・証明書配布 |
 
@@ -56,6 +57,7 @@ GH_TOKEN=... REPOS="you/a you/b" ./setup.sh
 ./deploy.sh --restart  # 強制的に再起動
 ./serve-ca.sh          # 証明書を別のスマホへ配るとき
 bash server/repo-history.test.sh   # repo-history のテスト
+node --test server/server.test.ts  # server.ts の結合テスト
 ```
 
 - 利用者に見える挙動や `server/` を変えたら、`server/index.html` の `version:` 表示も更新します。スマホで反映確認に使います。
