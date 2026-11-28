@@ -8,6 +8,8 @@
 スマホ(ブラウザ) ──HTTPS:8443──> server/server.ts (Node) ──> agy ──> /home/voicebot/repos/*
 ```
 
+詳細な図は [docs/architecture.md](docs/architecture.md) を参照。
+
 | パス | 役割 |
 | --- | --- |
 | `server/server.ts` | HTTPS サーバー。agy を起動し、回答を文単位でストリーミングする |
