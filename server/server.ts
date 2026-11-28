@@ -9,7 +9,7 @@ const ROOT = process.env.REPOS_DIR ?? "/home/voicebot/repos";
 const TOKEN = process.env.TOKEN!;
 if (!TOKEN || TOKEN.length < 16) throw new Error("TOKEN は16文字以上");
 const PORT = Number(process.env.PORT ?? 8443);
-const TIMEOUT_MS = 120_000;
+const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 120_000);
 const DAILY_LIMIT = 200;
 const EFFORT = process.env.EFFORT ?? "low";
 const REPO_HISTORY = "/usr/local/bin/repo-history";  // 履歴調査専用ラッパー（root所有・引数検証あり）
@@ -72,7 +72,8 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
   ];
   return new Promise((resolve, reject) => {
     const p = spawn("agy", args, { cwd, env: { ...process.env }, signal });
-    const timer = setTimeout(() => p.kill("SIGKILL"), TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; p.kill("SIGKILL"); }, TIMEOUT_MS);
     let buf = "", err = "", ok = false, got = false, convId = "", lastText = -1, lastToolErr = -1, lastProg = "";
     const onDelta = (t: string) => onEvent({ delta: t });
     const handle = (line: string) => {
@@ -108,7 +109,7 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
       }
       // 成功扱いでも回答が空のことがある(権限が必要な操作が自動拒否された等)。理由を利用者向けに返す
       if (code === 0 && ok) return reject(new Error(/permission/.test(err) ? "その操作は許可されていないので、答えられません" : "回答が得られませんでした"));
-      reject(new Error("失敗しました"));
+      reject(new Error(timedOut ? "時間がかかりすぎたので中断しました" : "失敗しました"));
     });
   });
 }
@@ -157,7 +158,7 @@ https.createServer(
           await askAgent(repo, String(text), (o) => res.write(JSON.stringify(o) + "\n"), ac.signal);
           res.end(JSON.stringify({ done: true }) + "\n");
         } catch (e: any) {
-          const known = ["その操作は許可されていないので、答えられません", "回答が得られませんでした"];
+          const known = ["その操作は許可されていないので、答えられません", "回答が得られませんでした", "時間がかかりすぎたので中断しました"];
           const msg = ac.signal.aborted ? "中断しました" : known.includes(e?.message) ? e.message : "失敗しました";
           res.end(JSON.stringify({ error: msg }) + "\n");
         }

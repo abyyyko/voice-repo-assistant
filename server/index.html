@@ -6,7 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.12 (履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.13 (エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -26,7 +26,9 @@ $("load").onclick = async () => {
 // 保存済みの合言葉があれば自動で接続
 const saved = localStorage.getItem("tok");
 if (saved) { $("tok").value = saved; $("load").click(); }
-$("reset").onclick = () => api("/reset", { repo: $("repo").value }).then(() => log("システム", "リセットしました"));
+$("reset").onclick = () => api("/reset", { repo: $("repo").value })
+  .then((r) => r.ok ? log("システム", "リセットしました") : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
+  .catch(() => log("エラー", "サーバーに届きません"));
 
 // 画面が暗くなって読み上げが止まるのを防ぐ (Screen Wake Lock。https/localhost のみ)
 let lock = null, wantLock = false;
@@ -94,6 +96,7 @@ label("🎤 会話を始める");
 $("btn").onclick = () => {
   if (!rec) return;
   if (talking) return stopTalking();
+  if (!$("repo").value) return log("エラー", "先に合言葉を入れて「接続」し、リポジトリを選んでください");
   actx ??= new (window.AudioContext || window.webkitAudioContext)();
   actx.resume?.();
   talking = true; keepAwake(true); resetIdle(); listen();
@@ -102,10 +105,13 @@ if (rec) {
   // 無音などで認識が終わったら、会話中なら聞き直す
   rec.onspeechstart = resetIdle;
   rec.onend = () => { if (talking && !busy) setTimeout(listen, 300); };
+  // 聞き直しが無言で繰り返されないよう、続行できない原因は表示して会話を終える(no-speech / aborted は通常動作なので無視)
+  const REC_ERRORS = {
+    "not-allowed": "マイクが許可されていません", "service-not-allowed": "マイクが許可されていません",
+    "audio-capture": "マイクが見つかりません", "network": "音声認識のサーバーに届きません。通信を確認してください",
+  };
   rec.onerror = (e) => {
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      log("エラー", "マイクが許可されていません"); stopTalking();
-    }
+    if (REC_ERRORS[e.error]) { log("エラー", REC_ERRORS[e.error]); stopTalking(); }
   };
   rec.onresult = async (e) => {
     const r = e.results[e.resultIndex];
@@ -115,7 +121,7 @@ if (rec) {
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     busy = true; resetIdle();
     log("あなた", text); label("考え中…"); startBeep();
-    let pending = 0, finished = false, over = false, rest = "", full = "", wd = null;
+    let pending = 0, finished = false, over = false, rest = "", full = "", wd = null, ended = false;
     const ests = [];   // 読み上げ待ちの文ごとの想定時間(ms)
     const done = () => { if (over || !alive()) return; over = true; clearTimeout(wd); busy = false; resetIdle(); listen(); };
     // 読み上げが進まなくなった場合(Android の onend 不発など)に強制的に先へ進める。長い文は待つ
@@ -148,6 +154,7 @@ if (rec) {
       };
       speechSynthesis.speak(u);
     };
+    const pushError = (m) => { stopBeep(); log("エラー", m); const keep = full; push(m + "。"); full = keep; };   // 読み上げるが、AIの発話としては記録しない
     const push = (d) => {
       full += d; rest += d;
       let m;
@@ -177,7 +184,8 @@ if (rec) {
         const j = JSON.parse(l);
         if (j.progress) progress(j.progress);
         if (j.delta) push(j.delta);
-        if (j.error) { stopBeep(); push(j.error + "。"); }   // エラー理由も読み上げる
+        if (j.done || j.error) ended = true;
+        if (j.error) pushError(j.error);
       };
       for (;;) {
         const { value, done: end } = await reader.read();
@@ -187,9 +195,10 @@ if (rec) {
         if (end) break;
       }
       line(buf);
+      if (!ended && alive()) pushError("応答が途中で終わりました");
       speak(rest); rest = "";
       stopBeep();
-      if (alive()) log("AI", full.trim());
+      if (alive() && full.trim()) log("AI", full.trim());
       finished = true; finish();
     } catch (err) {
       stopBeep();

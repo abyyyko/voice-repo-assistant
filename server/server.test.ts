@@ -50,11 +50,11 @@ const argsLog = () => (fs.existsSync(ARGS_LOG) ? fs.readFileSync(ARGS_LOG, "utf8
 // --- サーバー起動 ---
 let nextPort = 20000 + Math.floor(Math.random() * 20000);
 const procs: ChildProcess[] = [];
-async function startServer(): Promise<number> {
+async function startServer(extraEnv: Record<string, string> = {}): Promise<number> {
   const port = nextPort++;
   const p = spawn(process.execPath, [path.join(HERE, "server.ts")], {
     cwd: T,
-    env: { ...process.env, PORT: String(port), TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}` },
+    env: { ...process.env, PORT: String(port), TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}`, ...extraEnv },
     stdio: ["ignore", "pipe", "inherit"],
   });
   procs.push(p);
@@ -221,4 +221,12 @@ test("処理中の質問があるときは 409、切断すると agy が止ま�
   }
   assert.equal(status, 200);
   assert.ok(fs.existsSync(KILLED), "切断で agy に SIGTERM が送られる");
+});
+
+test("agy が制限時間を超えたら『時間がかかりすぎたので中断しました』を返し、次の質問は通る", async () => {
+  const port = await startServer({ TIMEOUT_MS: "500" });
+  setMode("slow");
+  assert.deepEqual((await ask(port)).events, [{ error: "時間がかかりすぎたので中断しました" }]);
+  setMode("ok");
+  assert.equal((await ask(port)).events.at(-1)?.done, true);
 });
