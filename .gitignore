@@ -1,6 +1,7 @@
 # 秘密情報・鍵
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 *.crt

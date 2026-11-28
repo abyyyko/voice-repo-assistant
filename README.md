@@ -35,6 +35,7 @@
 ./setup.sh
 # 非対話の場合
 GH_TOKEN=... REPOS="you/a you/b" ./setup.sh
+# または .env に書く（cp .env.example .env して編集。.env は git 管理外。環境変数が優先）
 ```
 
 `setup.sh` が行うこと: 依存導入（mkcert、Node）、`voicebot` ユーザー作成、リポジトリのクローン、証明書発行、合言葉の生成、systemd 登録、ufw 設定、agy ログイン、ルート証明書の一時配信。再実行しても既存の合言葉は維持されます。

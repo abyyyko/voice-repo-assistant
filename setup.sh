@@ -2,8 +2,17 @@
 # 一括セットアップ。普段のユーザーで実行する（内部で sudo を使う）。
 #   ./setup.sh                      # 対話で聞く
 #   GH_TOKEN=... REPOS="you/a you/b" ./setup.sh   # 非対話
+#   .env（.env.example を参照）に GH_TOKEN / REPOS を書いておけば自動で読み込む
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# --- .env の読み込み（既に環境変数で渡されている値を優先する）---
+ENV_FILE="${ENV_FILE:-$HERE/.env}"
+if [ -f "$ENV_FILE" ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in GH_TOKEN|REPOS|LAN_IP|LAN_CIDR) [ -n "${!k:-}" ] || export "$k=${v%\"}" ;; esac
+  done < <(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/=\"/=/' "$ENV_FILE" | grep -E '^[A-Z_]+=')
+fi
 
 # --- 入力 ---
 if [ -z "${GH_TOKEN:-}" ]; then read -rsp "GitHub 読み取り専用トークン: " GH_TOKEN; echo; fi
