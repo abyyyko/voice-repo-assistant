@@ -1,5 +1,6 @@
 import https from "node:https";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
@@ -11,6 +12,7 @@ const PORT = Number(process.env.PORT ?? 8443);
 const TIMEOUT_MS = 120_000;
 const DAILY_LIMIT = 200;
 const EFFORT = process.env.EFFORT ?? "low";
+const REPO_HISTORY = "/usr/local/bin/repo-history";  // 履歴調査専用ラッパー（root所有・引数検証あり）
 const MODEL = process.env.MODEL;  // 例: gemini-4-neon-low (未指定なら agy の既定)
 
 const sessions = new Map<string, { id: string }>();
@@ -48,12 +50,24 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
   const s = sessions.get(repo);
   const cwd = path.join(ROOT, repo);
   const args = [
-    "-p", prompt + "\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。シェルコマンドは使わず、ファイル読み取りツールだけで調べて）",
+    "-p", prompt + `\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。変更履歴・作者・いつ入ったかは ${REPO_HISTORY} だけをシェルで実行して調べて（log / show / diff / blame。例: ${REPO_HISTORY} log --max-count=10）。それ以外のシェルコマンドは使わず、ファイル読み取りツールで調べて）`,
     "--output-format", "stream-json",
     "--effort", EFFORT,  // 思考を短くして待ち時間を減らす
     ...(MODEL ? ["--model", MODEL] : []),
-    "--mode", "plan",  // 読み取り専用（書き込み・コマンド実行は拒否される）
-    "--settings", JSON.stringify({ permissions: { deny: findSecrets(cwd).map((f) => `read_file(${f})`) } }),
+    // plan モードは許可ルールがあってもコマンドを実行しないため accept-edits を使う。
+    // 読み取り専用は「write_file 全面 deny」と「許可コマンドは repo-history のみ」で保つ
+    // （非対話では許可外のコマンドは承認できず自動拒否される）
+    "--mode", "accept-edits",
+    "--settings", JSON.stringify({
+      permissions: {
+        allow: [`command(${REPO_HISTORY})`],
+        deny: [
+          "write_file(*)",
+          `read_file(${path.join(os.homedir(), ".git-credentials")})`,  // GH_TOKEN が入っている
+          ...findSecrets(cwd).map((f) => `read_file(${f})`),
+        ],
+      },
+    }),
     ...(s ? ["--conversation", s.id] : []),
   ];
   return new Promise((resolve, reject) => {

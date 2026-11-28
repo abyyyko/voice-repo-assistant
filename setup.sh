@@ -24,6 +24,8 @@ id voicebot >/dev/null 2>&1 || sudo useradd -m -s /bin/bash voicebot
 sudo chmod 700 /home/voicebot
 sudo install -d -o voicebot -g voicebot -m 700 /home/voicebot/server /home/voicebot/repos
 sudo install -o voicebot -g voicebot -m 600 "$HERE/server/server.ts" "$HERE/server/index.html" /home/voicebot/server/
+# 履歴調査ラッパーは root 所有（voicebot が書き換えられないように）
+sudo install -o root -g root -m 755 "$HERE/server/repo-history" /usr/local/bin/repo-history
 
 # --- クローン（git履歴あり、push禁止）---
 sudo -iu voicebot env GH_TOKEN="$GH_TOKEN" REPOS="$REPOS" bash <<'EOF'
@@ -44,6 +46,10 @@ for r in $REPOS; do
     done
   fi
   git -C "$n" remote set-url --push origin no_push
+  # 過去に機密ファイルをコミットしていないか確認（repo-history は除外するが、念のため警告する）
+  if [ -n "$(git -C "$n" log --all --oneline -1 -- '*.env*' '*/secrets/*' 'secrets' 2>/dev/null)" ]; then
+    echo "警告: $n の履歴に .env / secrets のコミットがあります（repo-history は出力から除外します）"
+  fi
 done
 EOF
 # --- voicebot 用に agy を導入（実行ユーザーの agy をコピー。.env 禁止はサーバー側が実行時に付与する）---
