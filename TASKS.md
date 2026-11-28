@@ -10,12 +10,17 @@
 
 ## 未着手
 
+公開に向けたセキュリティ対策を優先（上から順に着手）。
+
+- [ ] task-10 公開前の `server.ts` 強化（LAN_IP バインド、機密パターン拡張、セキュリティヘッダ）
+- [ ] task-12 `setup.sh` が `.env` 読み込み後にそれを削除（または削除を促す）。トークンは `.git-credentials` に移るため
+- [ ] task-13 GitHub トークンをやめて、リポジトリごとの読み取り専用 deploy key（SSH）でクローン・同期する
+- [ ] task-11 公開前スキャン（gitleaks 等）と履歴の作者情報の整理
+- [ ] task-14 GitHub 側の設定（Secret scanning・Push protection・main の branch protection。private で作成→設定→public 化の順）
 - [ ] task-05 10分無音での自動終了（`index.html`）のブラウザ確認テスト
 - [ ] task-06 会話履歴の保存・再開
 - [ ] task-07 音声認識の言語・話者の設定 UI
 - [ ] task-08 複数端末から同時接続したときの扱い
-- [ ] task-10 公開前の `server.ts` 強化（LAN_IP バインド、機密パターン拡張、セキュリティヘッダ）
-- [ ] task-11 公開前スキャン（gitleaks 等）と履歴の作者情報の整理、GitHub 側の設定
 
 ## 完了
 
