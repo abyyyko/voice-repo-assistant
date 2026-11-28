@@ -29,6 +29,17 @@
 - ファイアウォール（ufw）は LAN の範囲だけに 8443 を開ける。
 - アクセスには合言葉（`/etc/voicebot.env` の `TOKEN`）が必要。
 
+### 脅威モデルと制限事項
+
+- **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。
+- **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可していますが、完全な防御ではありません。
+- **GitHub トークンは fine-grained PAT** で、対象リポジトリ限定・`Contents: Read-only` のみにしてください。トークンは `/home/voicebot/.git-credentials` に平文で置かれます。
+- agy から隠す機密ファイルは `.env*` と `secrets/` 配下のみです（深さ 8 まで）。`*.pem` や `id_rsa` などは対象外なので、リポジトリに置かないでください。
+- mkcert のルート CA 鍵（`rootCA-key.pem`）は絶対に共有・配布しないでください。漏れると、この CA を信頼した端末で任意のサイトを偽装されます。CA の配布（`:8000`）は平文 HTTP なので、LAN 内で一時的に行うだけにしてください。
+- 同時に処理できるのは 1 件だけで、1 日の質問数は 200 件までです。
+
+脆弱性の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
+
 ## セットアップ
 
 前提: Ubuntu 系 Linux、`sudo` 権限、`ufw`、`agy`（実行ユーザーにインストール済み）。
@@ -75,3 +86,7 @@ journalctl -u voicebot -f
 sudo systemctl list-timers voice-sync.timer
 sudo grep TOKEN= /etc/voicebot.env     # 合言葉の確認
 ```
+
+## ライセンス
+
+[MIT](LICENSE)
