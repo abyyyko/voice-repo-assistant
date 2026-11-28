@@ -10,6 +10,8 @@ if (!TOKEN || TOKEN.length < 16) throw new Error("TOKEN は16文字以上");
 const PORT = Number(process.env.PORT ?? 8443);
 const TIMEOUT_MS = 120_000;
 const DAILY_LIMIT = 200;
+const EFFORT = process.env.EFFORT ?? "low";
+const MODEL = process.env.MODEL;  // 例: gemini-4-neon-low (未指定なら agy の既定)
 
 const sessions = new Map<string, { id: string }>();
 let busy = false, today = "", count = 0;
@@ -42,28 +44,37 @@ function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
   return out;
 }
 
-function askAgent(repo: string, prompt: string, onDelta: (t: string) => void): Promise<void> {
+function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, signal: AbortSignal): Promise<void> {
   const s = sessions.get(repo);
   const cwd = path.join(ROOT, repo);
   const args = [
-    "-p", prompt + "\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて）",
+    "-p", prompt + "\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。シェルコマンドは使わず、ファイル読み取りツールだけで調べて）",
     "--output-format", "stream-json",
+    "--effort", EFFORT,  // 思考を短くして待ち時間を減らす
+    ...(MODEL ? ["--model", MODEL] : []),
     "--mode", "plan",  // 読み取り専用（書き込み・コマンド実行は拒否される）
     "--settings", JSON.stringify({ permissions: { deny: findSecrets(cwd).map((f) => `read_file(${f})`) } }),
     ...(s ? ["--conversation", s.id] : []),
   ];
   return new Promise((resolve, reject) => {
-    const p = spawn("agy", args, { cwd, env: { ...process.env } });
+    const p = spawn("agy", args, { cwd, env: { ...process.env }, signal });
     const timer = setTimeout(() => p.kill("SIGKILL"), TIMEOUT_MS);
-    let buf = "", err = "", ok = false;
+    let buf = "", err = "", ok = false, got = false, convId = "", lastText = -1, lastToolErr = -1, lastProg = "";
+    const onDelta = (t: string) => onEvent({ delta: t });
     const handle = (line: string) => {
       let e: any;
       try { e = JSON.parse(line); } catch { return; }
       const d = e.step_update;
-      if (e.event === "step_update" && d?.step_type === "agent_response" && d.text_delta) onDelta(d.text_delta);
+      if (e.event === "step_update" && d?.step_type === "agent_response" && d.text_delta) { got = true; lastText = d.step_index; onDelta(d.text_delta); }
+      if (e.event === "step_update" && d?.step_type === "tool" && d.state === "ERROR") lastToolErr = d.step_index;
+      // agy は思考とツール実行を終えてから回答をまとめて出すので、待っている間の状況をクライアントに伝える
+      if (e.event === "step_update" && d?.step_type === "tool" && d.state === "ACTIVE") {
+        const n = String(d.tool_name ?? "");
+        const msg = /read|view/.test(n) ? "ファイルを読んでいます" : /grep|find|list|search/.test(n) ? "探しています" : "調べています";
+        if (msg !== lastProg) { lastProg = msg; onEvent({ progress: msg }); }
+      }
       if (e.event === "result" && e.result?.status === "SUCCESS") {
-        ok = true;
-        sessions.set(repo, { id: e.result.conversation_id });
+        ok = true; convId = e.result.conversation_id;
       }
     };
     p.stdout.on("data", (c) => {
@@ -76,7 +87,14 @@ function askAgent(repo: string, prompt: string, onDelta: (t: string) => void): P
     p.on("close", (code) => {
       clearTimeout(timer);
       if (buf.trim()) handle(buf);
-      if (code === 0 && ok) resolve(); else reject(new Error(err || "failed or timeout"));
+      if (code === 0 && ok && got) {
+        // 「調べます」と前置きしただけで、ツールが拒否されて答えに至らなかった場合は、その旨を伝える
+        if (lastToolErr > lastText) onDelta("ただし、許可されていない操作があり、調べきれませんでした。");
+        sessions.set(repo, { id: convId }); return resolve();
+      }
+      // 成功扱いでも回答が空のことがある(権限が必要な操作が自動拒否された等)。理由を利用者向けに返す
+      if (code === 0 && ok) return reject(new Error(/permission/.test(err) ? "その操作は許可されていないので、答えられません" : "回答が得られませんでした"));
+      reject(new Error("失敗しました"));
     });
   });
 }
@@ -118,10 +136,17 @@ https.createServer(
         if (busy) return json(res, 409, { error: "処理中です" });
         busy = true;
         res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
+        // クライアントが切断したら agy も止める(次の質問が「処理中」で詰まらないように)
+        const ac = new AbortController();
+        res.on("close", () => { if (!res.writableEnded) ac.abort(); });
         try {
-          await askAgent(repo, String(text), (t) => res.write(JSON.stringify({ delta: t }) + "\n"));
+          await askAgent(repo, String(text), (o) => res.write(JSON.stringify(o) + "\n"), ac.signal);
           res.end(JSON.stringify({ done: true }) + "\n");
-        } catch { res.end(JSON.stringify({ error: "失敗しました" }) + "\n"); }
+        } catch (e: any) {
+          const known = ["その操作は許可されていないので、答えられません", "回答が得られませんでした"];
+          const msg = ac.signal.aborted ? "中断しました" : known.includes(e?.message) ? e.message : "失敗しました";
+          res.end(JSON.stringify({ error: msg }) + "\n");
+        }
         finally { busy = false; }
         return;
       }

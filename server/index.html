@@ -6,7 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.4 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・文ごとにストリーミング読み上げ)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.7 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・待機音・effort low)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -62,14 +62,29 @@ const resetIdle = () => {
   clearTimeout(idleTimer);
   if (talking) idleTimer = setTimeout(() => { log("システム", "無言が10分続いたので終了しました"); stopTalking(); }, IDLE_MS);
 };
+let gen = 0, ctl = null;   // 会話の世代と進行中リクエスト(終了時に古い応答が混ざらないように)
 const stopTalking = () => {
+  gen++; ctl?.abort(); ctl = null; stopBeep();
   talking = false; busy = false; clearTimeout(idleTimer);
   rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
 };
+// 考え中の無音が不安にならないよう、回答が来るまで3秒ごとに小さな音を鳴らす
+let actx = null, beepTimer = null;
+const beep = () => {
+  if (!actx) return;
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = 660; g.gain.value = 0.05;
+  o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + 0.08);
+};
+const startBeep = () => { stopBeep(); beep(); beepTimer = setInterval(beep, 3000); };
+const stopBeep = () => { clearInterval(beepTimer); beepTimer = null; };
 label("🎤 会話を始める");
 $("btn").onclick = () => {
   if (!rec) return;
   if (talking) return stopTalking();
+  actx ??= new (window.AudioContext || window.webkitAudioContext)();
+  actx.resume?.();
   talking = true; keepAwake(true); resetIdle(); listen();
 };
 if (rec) {
@@ -83,18 +98,40 @@ if (rec) {
   };
   rec.onresult = async (e) => {
     const text = e.results[0][0].transcript;
+    const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     busy = true; resetIdle();
-    log("あなた", text); label("考え中…");
-    const done = () => { busy = false; resetIdle(); listen(); };
-    // 届いた文から順に読み上げる(speechSynthesis のキューに積む)
-    let pending = 0, finished = false, rest = "", full = "";
+    log("あなた", text); label("考え中…"); startBeep();
+    let pending = 0, finished = false, over = false, rest = "", full = "", wd = null;
+    const ests = [];   // 読み上げ待ちの文ごとの想定時間(ms)
+    const done = () => { if (over || !alive()) return; over = true; clearTimeout(wd); busy = false; resetIdle(); listen(); };
+    // 読み上げが進まなくなった場合(Android の onend 不発など)に強制的に先へ進める。長い文は待つ
+    const kick = (ms) => {
+      clearTimeout(wd);
+      if (pending > 0) wd = setTimeout(() => {
+        if (over || !alive()) return;
+        log("システム", "読み上げが止まったので次へ進みます");
+        pending = 0; finished = true; speechSynthesis.cancel(); done();
+      }, ms);
+    };
     const finish = () => { if (finished && pending === 0) done(); };
+    // 音声向けの整形: マークダウン記号やURLは読み上げない
+    const clean = (t) => t
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+|file:\/\/\S+/g, "")
+      .replace(/```[\s\S]*?```/g, "").replace(/[`*#>]/g, "").replace(/^\s*[-・]\s+/gm, "");
     const speak = (t) => {
-      t = t.trim();
-      if (!t || !talking) return;
-      pending++; label("話してます…");
+      t = clean(t).trim();
+      if (!t || !alive() || over) return;
+      const est = 8000 + t.length * 500;
+      stopBeep(); pending++; ests.push(est); label("話してます…");
+      if (pending === 1) kick(est);
       const u = new SpeechSynthesisUtterance(t); u.lang = "ja-JP";
-      u.onend = u.onerror = () => { pending--; finish(); };
+      u.onstart = () => kick(ests[0] ?? est);
+      u.onend = u.onerror = () => {
+        if (over) return;
+        if (pending > 0) { pending--; ests.shift(); }
+        kick(ests[0]); finish();
+        if (!over && !finished && pending === 0) { label("考え中…"); startBeep(); }
+      };
       speechSynthesis.speak(u);
     };
     const push = (d) => {
@@ -102,22 +139,31 @@ if (rec) {
       let m;
       while ((m = rest.match(/^[\s\S]*?[。！？!?\n]+/))) { speak(m[0]); rest = rest.slice(m[0].length); }
     };
+    // 進捗(ツール実行の開始)を画面に出し、最初の1回だけ「調べています」と声に出して知らせる
+    let acked = false, lastProg = "";
+    const progress = (m) => {
+      if (!alive() || over || m === lastProg) return;
+      lastProg = m; log("システム", m); if (pending === 0) label(m + "…");
+      if (!acked && !full) { acked = true; speak("調べています。"); }
+    };
+    ctl = new AbortController();
     try {
       const res = await fetch("/ask", {
-        method: "POST",
+        method: "POST", signal: ctl.signal,
         headers: { "Content-Type": "application/json", "x-token": $("tok").value },
         body: JSON.stringify({ repo: $("repo").value, text }) });
       if (!res.body || !(res.headers.get("content-type") || "").includes("ndjson")) {
-        const r = await res.json();
-        throw new Error(r.error || "error");
+        const r = await res.json().catch(() => ({}));
+        throw new Error(res.status === 401 ? "合言葉が違うか、ロックされています" : r.error || "通信に失敗しました");
       }
       const reader = res.body.getReader(), dec = new TextDecoder();
       let buf = "";
       const line = (l) => {
         if (!l.trim()) return;
         const j = JSON.parse(l);
+        if (j.progress) progress(j.progress);
         if (j.delta) push(j.delta);
-        if (j.error) { full += (full ? " " : "") + j.error; push(j.error); }
+        if (j.error) { stopBeep(); push(j.error + "。"); }   // エラー理由も読み上げる
       };
       for (;;) {
         const { value, done: end } = await reader.read();
@@ -128,11 +174,16 @@ if (rec) {
       }
       line(buf);
       speak(rest); rest = "";
-      log("AI", full.trim());
+      stopBeep();
+      if (alive()) log("AI", full.trim());
       finished = true; finish();
     } catch (err) {
-      log("エラー", err.message === "error" ? "通信に失敗しました" : err.message);
-      finished = true; if (pending === 0) done();
+      stopBeep();
+      if (!alive()) return;   // 自分で中断した場合は何もしない
+      const m = err.name === "TypeError" ? "通信に失敗しました" : err.message;
+      log("エラー", m);
+      speak(rest); rest = ""; push(m + "。");   // 画面を見ていなくても分かるよう、読み上げる
+      finished = true; finish();
     }
   };
 }
