@@ -6,7 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.7 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・待機音・effort low)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.10 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -68,16 +68,27 @@ const stopTalking = () => {
   talking = false; busy = false; clearTimeout(idleTimer);
   rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
 };
-// 考え中の無音が不安にならないよう、回答が来るまで3秒ごとに小さな音を鳴らす
+// 考え中の無音が不安にならないよう、回答が来るまで5秒ごとに小さな音を鳴らす
 let actx = null, beepTimer = null;
+let noiseBuf = null;
 const beep = () => {
   if (!actx) return;
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.frequency.value = 660; g.gain.value = 0.05;
-  o.connect(g); g.connect(actx.destination);
-  o.start(); o.stop(actx.currentTime + 0.08);
+  if (!noiseBuf) {   // ホワイトノイズを1回だけ生成して使い回す
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const n = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+  const t = actx.currentTime;
+  n.buffer = noiseBuf;
+  f.type = "lowpass"; f.frequency.value = 600;   // 高音を削って柔らかく
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(0.05, t + 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+  n.connect(f); f.connect(g); g.connect(actx.destination);
+  n.start(t); n.stop(t + 1.9);
 };
-const startBeep = () => { stopBeep(); beep(); beepTimer = setInterval(beep, 3000); };
+const startBeep = () => { stopBeep(); beep(); beepTimer = setInterval(beep, 5000); };
 const stopBeep = () => { clearInterval(beepTimer); beepTimer = null; };
 label("🎤 会話を始める");
 $("btn").onclick = () => {
