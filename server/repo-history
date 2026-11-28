@@ -1,0 +1,138 @@
+#!/bin/bash
+# voicebot 用の読み取り専用 git 履歴ラッパー。
+# agy には素の git ではなく、このスクリプトだけを許可する。
+# 引数は許可リスト方式で検証し、外れたら拒否する（未知のオプションは全て拒否）。
+#
+# 使い方（カレントは /home/voicebot/repos/<repo> 配下）:
+#   repo-history log   [--stat|--name-only|--name-status|--no-merges|--all|--reverse|-p]
+#                      [--since=X] [--until=X] [--author=X] [--grep=X] [-S文字列] [--max-count=N]
+#                      [<rev>...] [-- <path>...]
+#   repo-history show  [--stat|--name-only|--name-status|-s] [<commit>] [-- <path>...]
+#   repo-history diff  [--stat|--name-only|--name-status|--shortstat] <commit> [<commit>] [-- <path>...]
+#   repo-history blame [-L 開始,終了] [<commit>] -- <path>
+set -euo pipefail
+
+ROOT="/home/voicebot/repos"   # テストでは sed で差し替える
+MAX_BYTES=20000               # 音声の待ち時間対策で出力を打ち切る
+MAX_COUNT=200
+TIMEOUT_SEC=20               # 巨大リポジトリで音声の応答が固まらないように
+DEFAULT_COUNT=50
+
+die() { echo "repo-history: $*" >&2; exit 2; }
+
+# --- 環境を固定（ユーザー設定・外部 diff・ページャーを無効化）---
+unset GIT_DIR GIT_WORK_TREE GIT_EXTERNAL_DIFF GIT_PAGER PAGER GIT_ALTERNATE_OBJECT_DIRECTORIES
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+GIT=(git --no-pager -c core.fsmonitor=false)
+
+# --- カレントが ROOT 配下のリポジトリであること ---
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git リポジトリではありません"
+top="$(cd "$top" && pwd -P)"
+root_real="$(cd "$ROOT" 2>/dev/null && pwd -P)" || die "対象ディレクトリがありません"
+case "$top" in "$root_real"/*) ;; *) die "対象外のディレクトリです" ;; esac
+
+# --- 機密パスは常に除外（過去に消した .env 等の履歴も出さない）---
+EXCL=(':(exclude,icase,glob)**/.env*' ':(exclude,icase,glob)**/secrets/**')
+
+is_secret_path() {
+  local p="$1"
+  [[ "${p,,}" =~ (^|/)\.env[^/]*$ ]] || [[ "${p,,}" =~ (^|/)secrets(/|$) ]]
+}
+
+check_path() {
+  local p="$1"
+  [[ -n "$p" && ${#p} -le 300 ]] || die "パスが不正です"
+  [[ ! "$p" =~ [[:cntrl:]] ]] || die "パスに制御文字は使えません"
+  [[ "$p" != -* && "$p" != :* && "$p" != /* ]] || die "パスの形式が不正です: $p"
+  [[ ! "$p" =~ (^|/)\.\.(/|$) ]] || die "パスに .. は使えません"
+}
+
+# rev は必ず commit に解決できるものだけ許可する
+# （blob/tree を指定すると pathspec の除外を迂回して中身を読めてしまうため）
+check_one_rev() {
+  local r="$1"
+  [[ -n "$r" ]] || return 0
+  [[ "$r" =~ ^[A-Za-z0-9._/~^@{}+-]+$ && "$r" != -* ]] || die "リビジョンの形式が不正です: $r"
+  "${GIT[@]}" rev-parse --verify --quiet "${r}^{commit}" >/dev/null || die "コミットとして解決できません: $r"
+}
+check_rev() {
+  local r="$1" l rest
+  if [[ "$r" == *..* ]]; then   # a..b / a...b。refname に .. は含まれないので最初の .. で分割してよい
+    l="${r%%..*}"; rest="${r#*..}"; rest="${rest#.}"
+    check_one_rev "$l"; check_one_rev "$rest"
+  else
+    check_one_rev "$r"
+  fi
+}
+
+check_value() {  # オプションの値（正規表現・日付など）
+  [[ -n "$1" && ${#1} -le 200 && ! "$1" =~ [[:cntrl:]] ]] || die "オプションの値が不正です"
+}
+
+sub="${1:-}"
+[[ $# -gt 0 ]] && shift
+[[ "$sub" =~ ^(log|show|diff|blame)$ ]] || die "使えるのは log / show / diff / blame のみです"
+
+opts=(); revs=(); paths=(); count="$DEFAULT_COUNT"; blame_range=""; seen_dd=0
+for a in "$@"; do
+  if (( seen_dd )); then check_path "$a"; paths+=("$a"); continue; fi
+  case "$a" in
+    --) seen_dd=1 ;;
+    --stat|--name-only|--name-status)
+      [[ "$sub" =~ ^(log|show|diff)$ ]] || die "このサブコマンドでは使えません: $a"; opts+=("$a") ;;
+    --no-merges|--all|--reverse|-p)
+      [[ "$sub" == log ]] || die "このサブコマンドでは使えません: $a"; opts+=("$a") ;;
+    -s)
+      [[ "$sub" == show ]] || die "このサブコマンドでは使えません: $a"; opts+=("$a") ;;
+    --shortstat)
+      [[ "$sub" == diff ]] || die "このサブコマンドでは使えません: $a"; opts+=("$a") ;;
+    --since=*|--until=*|--author=*|--grep=*)
+      [[ "$sub" == log ]] || die "このサブコマンドでは使えません: $a"; check_value "${a#*=}"; opts+=("$a") ;;
+    -S?*)
+      [[ "$sub" == log ]] || die "このサブコマンドでは使えません: $a"; check_value "${a#-S}"; opts+=("$a") ;;
+    --max-count=*)
+      [[ "$sub" == log ]] || die "このサブコマンドでは使えません: $a"
+      [[ "${a#*=}" =~ ^[0-9]{1,4}$ ]] || die "--max-count は数値のみです"
+      count="${a#*=}"; (( count >= 1 )) || die "--max-count は 1 以上です"
+      (( count <= MAX_COUNT )) && : || count="$MAX_COUNT" ;;
+    -L)  die "-L は '-L 開始,終了' ではなく -L1,10 の形式で指定してください" ;;
+    -L*)
+      [[ "$sub" == blame ]] || die "このサブコマンドでは使えません: $a"
+      [[ "${a#-L}" =~ ^[0-9]+,[0-9]+$ ]] || die "-L の形式が不正です"
+      blame_range="$a" ;;
+    -*) die "許可されていないオプションです: $a" ;;
+    *) check_rev "$a"; revs+=("$a") ;;
+  esac
+done
+
+case "$sub" in
+  log)
+    (( ${#revs[@]} <= 5 )) || die "リビジョンは5個までです"
+    cmd=("${GIT[@]}" log --no-ext-diff --no-textconv --no-show-signature --date=short
+         "--format=%h %ad %an %s" "--max-count=$count"
+         ${opts[@]+"${opts[@]}"} ${revs[@]+"${revs[@]}"} -- ${paths[@]+"${paths[@]}"} "${EXCL[@]}") ;;
+  show)
+    (( ${#revs[@]} <= 1 )) || die "show のリビジョンは1個までです"
+    cmd=("${GIT[@]}" show --no-ext-diff --no-textconv --no-show-signature --date=short
+         "--format=%h %ad %an %s%n%n%b"
+         ${opts[@]+"${opts[@]}"} "${revs[0]:-HEAD}" -- ${paths[@]+"${paths[@]}"} "${EXCL[@]}") ;;
+  diff)
+    (( ${#revs[@]} >= 1 && ${#revs[@]} <= 2 )) || die "diff にはリビジョンを1〜2個指定してください"
+    cmd=("${GIT[@]}" diff --no-ext-diff --no-textconv
+         ${opts[@]+"${opts[@]}"} "${revs[@]}" -- ${paths[@]+"${paths[@]}"} "${EXCL[@]}") ;;
+  blame)
+    (( ${#revs[@]} <= 1 )) || die "blame のリビジョンは1個までです"
+    (( ${#paths[@]} == 1 )) || die "blame は -- の後にファイルを1つ指定してください"
+    is_secret_path "${paths[0]}" && die "機密ファイルは対象外です" || true
+    [[ ! -L "$top/${paths[0]}" ]] || die "シンボリックリンクは対象外です"
+    cmd=("${GIT[@]}" blame --date=short ${blame_range:+"$blame_range"} ${revs[@]+"${revs[@]}"} -- "${paths[0]}") ;;
+esac
+
+# 出力は MAX_BYTES で打ち切り、実行は TIMEOUT_SEC で打ち切る（git 側は SIGPIPE で終わるので失敗扱いにしない）
+out="$(timeout "$TIMEOUT_SEC" "${cmd[@]}" 2>&1 | head -c $((MAX_BYTES + 1)) || true)"
+if (( ${#out} > MAX_BYTES )); then
+  printf '%s\n' "${out:0:MAX_BYTES}"
+  echo "...（出力が長いため ${MAX_BYTES} 文字で打ち切りました。期間やパスを絞って再実行してください）"
+else
+  printf '%s\n' "$out"
+fi
