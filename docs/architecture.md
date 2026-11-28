@@ -1,0 +1,36 @@
+# アーキテクチャ
+
+スマホで話した質問が、agy によるリポジトリ読み取りを経て、文単位の音声回答として戻るまでの経路。
+
+```mermaid
+flowchart LR
+  subgraph phone["スマホのブラウザ (server/index.html)"]
+    SR["音声認識<br/>SpeechRecognition"]
+    TTS["読み上げ<br/>speechSynthesis"]
+  end
+
+  subgraph srv["server.ts (Node / HTTPS :8443 / systemd 常駐)"]
+    EP["GET / ・ GET /repos<br/>POST /reset ・ POST /ask"]
+    GUARD["/ask のガード<br/>合言葉(5回失敗で15分ロック)<br/>同時実行1件 ・ 1日200回<br/>120秒タイムアウト ・ 切断で agy 停止"]
+    SES[("sessions: repo → 会話ID")]
+    EP --> GUARD
+    GUARD --- SES
+  end
+
+  AGY["agy (子プロセス)<br/>cwd = 対象リポジトリ<br/>write_file 全面 deny<br/>.env / secrets を deny"]
+  RH["repo-history (root 所有)<br/>log / show / diff / blame のみ<br/>機密パス除外 ・ 20秒 ・ 20KB"]
+  REPOS[("/home/voicebot/repos/*<br/>push 禁止・読み取り専用トークン")]
+  TIMER["voice-sync.timer<br/>10分ごと fetch + reset --hard"]
+
+  SR -- "POST /ask + x-token" --> EP
+  GUARD -- "spawn" --> AGY
+  AGY -- "stream-json" --> GUARD
+  GUARD -- "NDJSON: progress / delta / done / error" --> TTS
+  AGY -- "read_file" --> REPOS
+  AGY -- "shell (これだけ許可)" --> RH
+  RH -- "git 読み取り" --> REPOS
+  TIMER --> REPOS
+```
+
+- agy はファイルを直接読めるが、git 履歴は読み取り専用ラッパー `repo-history` 経由でしか調べられない。
+- 全体は専用ユーザー `voicebot` で動き、LAN 内の ufw 許可範囲からのみ到達できる。
