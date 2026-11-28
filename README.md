@@ -15,6 +15,7 @@
 | `server/repo-history` | agy に許可する読み取り専用の git 履歴ラッパー（root 所有で配置） |
 | `server/repo-history.test.sh` | `repo-history` の単体テスト |
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
+| `TASKS.md` | タスク管理表（進行中・未着手・完了） |
 | `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期） |
 | `setup.sh` / `deploy.sh` / `serve-ca.sh` | 初期構築・更新反映・証明書配布 |
 
