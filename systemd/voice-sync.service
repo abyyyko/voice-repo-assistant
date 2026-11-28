@@ -1,4 +1,4 @@
 [Service]
 Type=oneshot
 User=voicebot
-ExecStart=/bin/bash -c 'for d in /home/voicebot/repos/*/; do git -C "$d" fetch --depth 1 origin && git -C "$d" reset --hard FETCH_HEAD; done'
+ExecStart=/bin/bash -c 'for d in /home/voicebot/repos/*/; do git -C "$d" fetch origin && git -C "$d" reset --hard @{u}; done'

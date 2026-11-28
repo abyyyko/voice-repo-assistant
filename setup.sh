@@ -25,7 +25,7 @@ sudo chmod 700 /home/voicebot
 sudo install -d -o voicebot -g voicebot -m 700 /home/voicebot/server /home/voicebot/repos
 sudo install -o voicebot -g voicebot -m 600 "$HERE/server/server.ts" "$HERE/server/index.html" /home/voicebot/server/
 
-# --- クローン（--depth 1、push禁止）---
+# --- クローン（git履歴あり、push禁止）---
 sudo -iu voicebot env GH_TOKEN="$GH_TOKEN" REPOS="$REPOS" bash <<'EOF'
 set -euo pipefail
 git config --global credential.helper store
@@ -34,7 +34,15 @@ echo "https://x-access-token:${GH_TOKEN}@github.com" > ~/.git-credentials
 cd ~/repos
 for r in $REPOS; do
   n="$(basename "$r")"
-  [ -d "$n" ] || git clone --depth 1 "https://github.com/$r.git"
+  [ -d "$n" ] || git clone "https://github.com/$r.git"
+  # 既存の浅いクローンは履歴を取得して完全にする
+  # 通信が止まったら中断して再試行する（無言で固まらないように）
+  if [ "$(git -C "$n" rev-parse --is-shallow-repository)" = true ]; then
+    for i in 1 2 3; do
+      git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 -C "$n" fetch --unshallow && break
+      echo "unshallow 失敗($i/3)、再試行します"; sleep 3
+    done
+  fi
   git -C "$n" remote set-url --push origin no_push
 done
 EOF
@@ -84,12 +92,12 @@ if ! sudo test -f /home/voicebot/.gemini/oauth_creds.json; then
   sudo systemctl restart voicebot.service
 fi
 
-# --- ルート証明書をスマホへ（rootCA.pem だけを一時配信。鍵は配らない）---
+# --- ルート証明書をスマホへ（.crt で配信。rootCA.pem だけを一時配信。鍵は配らない）---
 CA="$(mkcert -CAROOT)/rootCA.pem"
-S="$(mktemp -d)"; cp "$CA" "$S/rootCA.pem"
+S="$(mktemp -d)"; cp "$CA" "$S/rootCA.crt"
 echo; echo "スマホのブラウザで次を開いて証明書を入れ、信頼設定してください:"
-echo "  http://$LAN_IP:8000/rootCA.pem"
-command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "http://$LAN_IP:8000/rootCA.pem" || true
+echo "  http://$LAN_IP:8000/rootCA.crt"
+command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "http://$LAN_IP:8000/rootCA.crt" || true
 echo "(入れ終わったら Ctrl+C)"
 sudo ufw allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null
 trap 'sudo ufw delete allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null; rm -rf "$S" "$W"' EXIT
