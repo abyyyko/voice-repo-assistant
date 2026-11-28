@@ -95,6 +95,8 @@ nocontain "log -p に .npmrc" "NPMSECRET" log -p --all
 contain "id_rsa.pub は対象外" "PUBOK" log -p --all
 deny "blame pem" blame -- deep/Server.PEM
 deny "blame id_rsa" blame -- id_rsa
+mkdir -p "$T/repos/r/sub"
+if out="$(cd "$T/repos/r/sub" && "$T/rh" log 2>&1)"; then fail=$((fail+1)); echo "NG(サブディレクトリ実行は拒否されるべき)"; else pass=$((pass+1)); fi
 
 # --- 実行場所の制限 ---
 if ( cd "$T/outside" && "$T/rh" log ) >/dev/null 2>&1; then fail=$((fail+1)); echo "NG: 対象外ディレクトリで動いた"; else pass=$((pass+1)); fi

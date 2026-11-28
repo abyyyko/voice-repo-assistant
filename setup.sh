@@ -56,8 +56,8 @@ for r in $REPOS; do
   fi
   git -C "$n" remote set-url --push origin no_push
   # 過去に機密ファイルをコミットしていないか確認（repo-history は除外するが、念のため警告する）
-  if [ -n "$(git -C "$n" log --all --oneline -1 -- '*.env*' '*/secrets/*' 'secrets' 2>/dev/null)" ]; then
-    echo "警告: $n の履歴に .env / secrets のコミットがあります（repo-history は出力から除外します）"
+  if [ -n "$(git -C "$n" log --all --oneline -1 -- '*.env*' '*/secrets/*' 'secrets' '*.pem' '*.key' '*.p12' '*.pfx' '*id_rsa' '*id_dsa' '*id_ecdsa' '*id_ed25519' '*.npmrc' '*.netrc' '*.pgpass' '*.htpasswd' '*.git-credentials' '*credentials.json' 2>/dev/null)" ]; then
+    echo "警告: $n の履歴に .env / secrets / 鍵・認証情報系ファイルのコミットがあります（repo-history は出力から除外します）"
   fi
 done
 EOF
@@ -91,13 +91,19 @@ if ! sudo test -f /etc/voicebot.env; then
   echo "TOKEN=$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)" | sudo tee /etc/voicebot.env >/dev/null
   sudo chmod 600 /etc/voicebot.env
 fi
-# 待ち受けアドレス。既に書かれていれば維持し、無ければ追記する（旧版の env からの移行も兼ねる）
-sudo grep -q '^LAN_IP=' /etc/voicebot.env || echo "LAN_IP=$LAN_IP" | sudo tee -a /etc/voicebot.env >/dev/null
+# 待ち受けアドレス。値が入っていれば維持し、無い・空なら書き直す（旧版の env からの移行も兼ねる）
+[ -n "$LAN_IP" ] || { echo "LAN_IP を取得できませんでした。LAN_IP=<サーバーのIP> を指定してください"; exit 1; }
+if ! sudo grep -q '^LAN_IP=.' /etc/voicebot.env; then
+  sudo sed -i '/^LAN_IP=/d' /etc/voicebot.env
+  [ -z "$(sudo tail -c1 /etc/voicebot.env)" ] || echo | sudo tee -a /etc/voicebot.env >/dev/null  # 末尾に改行が無ければ足す
+  echo "LAN_IP=$LAN_IP" | sudo tee -a /etc/voicebot.env >/dev/null
+fi
 
 # --- systemd: 同期タイマー + サーバー常駐 ---
 sudo install -m 644 "$HERE"/systemd/voice-sync.service "$HERE"/systemd/voice-sync.timer "$HERE"/systemd/voicebot.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now voice-sync.timer voicebot.service
+sudo systemctl restart voicebot.service  # 再実行時も、新しい LAN_IP・証明書・コードを反映する
 
 # --- ファイアウォール ---
 sudo ufw allow from "$LAN_CIDR" to any port 8443 proto tcp

@@ -27,6 +27,10 @@ fs.writeFileSync(path.join(REPOS, "alpha", "deep", "x", "Server.PEM"), "p");
 fs.writeFileSync(path.join(REPOS, "alpha", "id_rsa"), "r");
 fs.writeFileSync(path.join(REPOS, "alpha", "id_rsa.pub"), "pub");
 fs.writeFileSync(path.join(REPOS, "alpha", ".npmrc"), "n");
+fs.writeFileSync(path.join(REPOS, "alpha", "secrets.txt"), "ok");  // 名前が似ているだけ。対象外
+fs.mkdirSync(path.join(REPOS, "alpha", "real"));
+fs.writeFileSync(path.join(REPOS, "alpha", "real", "k2.txt"), "k");
+fs.symlinkSync(path.join(REPOS, "alpha", "real"), path.join(REPOS, "alpha", "Secrets"));  // secrets ディレクトリへのリンク
 fs.writeFileSync(path.join(REPOS, "file.txt"), "ディレクトリではないので一覧に出ない");
 fs.mkdirSync(BIN);
 execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
@@ -112,18 +116,21 @@ test("全レスポンスにセキュリティヘッダが付き、CSP は HTML �
   }
   assert.match(html.headers["content-security-policy"], /default-src 'none'.*frame-ancestors 'none'/);
   assert.equal(unauth.headers["cache-control"], "no-store");
-  assert.equal(authed.headers["content-security-policy"], undefined);
+  assert.match(authed.headers["content-security-policy"], /default-src 'none'/);
+  assert.doesNotMatch(authed.headers["content-security-policy"], /unsafe-inline/);  // HTML 用の緩い CSP は API に付かない
 });
 
-test("LAN_IP が未指定なら起動に失敗する", async () => {
+test("LAN_IP が未指定・全インターフェース指定・IP でない値なら起動に失敗する", async () => {
+  for (const ip of ["", "0.0.0.0", "::", "not-an-ip"]) {
   const code = await new Promise<number | null>((resolve) => {
     const p = spawn(process.execPath, [path.join(HERE, "server.ts")], {
       cwd: T, stdio: "ignore",
-      env: { ...process.env, LAN_IP: "", PORT: "0", TOKEN, REPOS_DIR: REPOS },
+      env: { ...process.env, LAN_IP: ip, PORT: "0", TOKEN, REPOS_DIR: REPOS },
     });
     p.on("exit", resolve);
   });
-  assert.notEqual(code, 0);
+  assert.notEqual(code, 0, `LAN_IP=${JSON.stringify(ip)}`);
+  }
 });
 
 test("合言葉がない・違う場合は 401", async () => {
@@ -206,6 +213,8 @@ test("agy には書き込み拒否と機密ファイルの読み取り拒否が�
   // 拡張した機密パターン（鍵・認証情報）。.pub は公開鍵なので対象外
   for (const f of ["deep/x/Server.PEM", "id_rsa", ".npmrc"]) assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", f)})`), f);
   assert.ok(!log.includes("id_rsa.pub"));
+  assert.ok(!log.includes("secrets.txt"));
+  assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", "Secrets", "k2.txt")})`));  // リンク先の中身も隠す
 });
 
 test("agy が失敗したら『失敗しました』を返し、その後の質問は受け付ける", async () => {

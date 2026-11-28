@@ -1,6 +1,9 @@
 [Unit]
 Description=Voice x agy repo reader
 After=network-online.target
+Wants=network-online.target
+# LAN_IP が付くまで再試行を続ける
+StartLimitIntervalSec=0
 
 [Service]
 User=voicebot
@@ -9,6 +12,7 @@ EnvironmentFile=/etc/voicebot.env
 Environment=PATH=/home/voicebot/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/local/bin/node server.ts
 Restart=on-failure
+RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/home/voicebot

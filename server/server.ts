@@ -1,5 +1,6 @@
 import https from "node:https";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -12,6 +13,7 @@ const PORT = Number(process.env.PORT ?? 8443);
 // LAN 側のアドレスだけで待ち受ける（0.0.0.0 で全インターフェースに出さない）
 const LAN_IP = process.env.LAN_IP;
 if (!LAN_IP) throw new Error("LAN_IP が未設定です（/etc/voicebot.env に LAN_IP=<サーバーのIP> を追記してください）");
+if (!net.isIP(LAN_IP) || ["0.0.0.0", "::"].includes(LAN_IP)) throw new Error("LAN_IP は全インターフェースを指さない IP アドレスにしてください");
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 120_000);
 const DAILY_LIMIT = 200;
 const EFFORT = process.env.EFFORT ?? "low";
@@ -47,8 +49,12 @@ function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (e.name === ".git" || e.name === "node_modules") continue;
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) out.push(...findSecrets(full, inSecrets || e.name.toLowerCase() === "secrets", depth + 1));
-    else if (inSecrets || SECRET_FILE.test(e.name.toLowerCase())) out.push(full);
+    const lower = e.name.toLowerCase();
+    // シンボリックリンクは指す先の種類で扱う（リンク先が壊れていればファイル扱いにして deny に入れる）
+    let isDir = e.isDirectory();
+    if (e.isSymbolicLink()) { try { isDir = fs.statSync(full).isDirectory(); } catch { isDir = false; } }
+    if (isDir) out.push(...findSecrets(full, inSecrets || lower === "secrets", depth + 1));
+    else if (inSecrets || lower === "secrets" || SECRET_FILE.test(lower)) out.push(full);
   }
   return out;
 }
@@ -129,6 +135,7 @@ const SECURITY_HEADERS = {
   "X-Frame-Options": "DENY",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Cache-Control": "no-store",
+  "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",  // API 用。HTML は下の CSP で上書き
 };
 // index.html はインライン script/style を使うので unsafe-inline が必要。外部読み込みはすべて遮断する
 const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -168,7 +175,7 @@ https.createServer(
         if (++count > DAILY_LIMIT) return json(res, 429, { error: "今日の上限です" });
         if (busy) return json(res, 409, { error: "処理中です" });
         busy = true;
-        res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-cache" });
+        res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
         // クライアントが切断したら agy も止める(次の質問が「処理中」で詰まらないように)
         const ac = new AbortController();
         res.on("close", () => { if (!res.writableEnded) ac.abort(); });

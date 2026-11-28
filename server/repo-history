@@ -30,6 +30,8 @@ top="$(git rev-parse --show-toplevel 2>/dev/null)" || die "git リポジトリ�
 top="$(cd "$top" && pwd -P)"
 root_real="$(cd "$ROOT" 2>/dev/null && pwd -P)" || die "対象ディレクトリがありません"
 case "$top" in "$root_real"/*) ;; *) die "対象外のディレクトリです" ;; esac
+# 機密パスの判定はリポジトリのルート基準なので、サブディレクトリからの実行は受け付けない
+[[ "$(pwd -P)" == "$top" ]] || die "リポジトリのルートで実行してください"
 
 # --- 機密パスは常に除外（過去に消した .env 等の履歴も出さない）---
 # server.ts の SECRET_FILE と同じ定義にそろえること

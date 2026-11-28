@@ -34,7 +34,7 @@
 - **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。
 - **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可していますが、完全な防御ではありません。
 - **GitHub トークンは fine-grained PAT** で、対象リポジトリ限定・`Contents: Read-only` のみにしてください。トークンは `/home/voicebot/.git-credentials` に平文で置かれます。
-- agy と `repo-history` から隠す機密ファイルは、`.env*`、`secrets/` 配下、`*.pem` `*.key` `*.p12` `*.pfx`、秘密鍵（`id_rsa` `id_dsa` `id_ecdsa` `id_ed25519`）、`.npmrc` `.netrc` `.pgpass` `.htpasswd` `.git-credentials` `credentials.json` です（深さ 32 まで）。これ以外の名前の機密ファイルは守れないので、リポジトリに置かないでください。
+- agy と `repo-history` から隠す機密ファイルは、`.env*`、`secrets/` 配下、`*.pem` `*.key` `*.p12` `*.pfx`、秘密鍵（`id_rsa` `id_dsa` `id_ecdsa` `id_ed25519`）、`.npmrc` `.netrc` `.pgpass` `.htpasswd` `.git-credentials` `credentials.json` です（深さ 32 まで。シンボリックリンクは指す先の種類で扱います）。`repo-history` はリポジトリのルートでしか実行できません。これ以外の名前の機密ファイルは守れないので、リポジトリに置かないでください。
 - 待ち受けは `LAN_IP` のアドレスだけです。全レスポンスにセキュリティヘッダを付け、画面には CSP を付けて外部読み込みを遮断します。
 - 旧版から更新する場合は、`/etc/voicebot.env` に `LAN_IP=<サーバーのIP>` を追記してから `./deploy.sh --restart` してください（`setup.sh` の再実行でも追記されます）。
 - mkcert のルート CA 鍵（`rootCA-key.pem`）は絶対に共有・配布しないでください。漏れると、この CA を信頼した端末で任意のサイトを偽装されます。CA の配布（`:8000`）は平文 HTTP なので、LAN 内で一時的に行うだけにしてください。
