@@ -6,7 +6,7 @@
 <select id="repo"></select>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.10 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-28.11 (連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -47,7 +47,7 @@ document.addEventListener("visibilitychange", () => {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (!SR) log("エラー", "このブラウザは音声認識に対応していません");
 const rec = SR ? new SR() : null;
-if (rec) rec.lang = "ja-JP";
+if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
 // 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
 let talking = false, busy = false;
 const label = (t) => { $("btn").textContent = t; };
@@ -108,7 +108,10 @@ if (rec) {
     }
   };
   rec.onresult = async (e) => {
-    const text = e.results[0][0].transcript;
+    const r = e.results[e.resultIndex];
+    if (busy || !r.isFinal) return;
+    const text = r[0].transcript;
+    busy = true; rec.stop();   // 回答中はマイクを閉じる
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     busy = true; resetIdle();
     log("あなた", text); label("考え中…"); startBeep();
