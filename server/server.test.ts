@@ -22,6 +22,11 @@ fs.mkdirSync(path.join(REPOS, "alpha", "secrets"), { recursive: true });
 fs.mkdirSync(path.join(REPOS, "beta"), { recursive: true });
 fs.writeFileSync(path.join(REPOS, "alpha", ".env"), "X=1");
 fs.writeFileSync(path.join(REPOS, "alpha", "secrets", "k.txt"), "k");
+fs.mkdirSync(path.join(REPOS, "alpha", "deep", "x"), { recursive: true });
+fs.writeFileSync(path.join(REPOS, "alpha", "deep", "x", "Server.PEM"), "p");
+fs.writeFileSync(path.join(REPOS, "alpha", "id_rsa"), "r");
+fs.writeFileSync(path.join(REPOS, "alpha", "id_rsa.pub"), "pub");
+fs.writeFileSync(path.join(REPOS, "alpha", ".npmrc"), "n");
 fs.writeFileSync(path.join(REPOS, "file.txt"), "ディレクトリではないので一覧に出ない");
 fs.mkdirSync(BIN);
 execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
@@ -54,7 +59,7 @@ async function startServer(extraEnv: Record<string, string> = {}): Promise<numbe
   const port = nextPort++;
   const p = spawn(process.execPath, [path.join(HERE, "server.ts")], {
     cwd: T,
-    env: { ...process.env, PORT: String(port), TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}`, ...extraEnv },
+    env: { ...process.env, PORT: String(port), LAN_IP: "127.0.0.1", TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}`, ...extraEnv },
     stdio: ["ignore", "pipe", "inherit"],
   });
   procs.push(p);
@@ -67,7 +72,7 @@ async function startServer(extraEnv: Record<string, string> = {}): Promise<numbe
 after(() => { for (const p of procs) p.kill("SIGKILL"); fs.rmSync(T, { recursive: true, force: true }); });
 
 // --- HTTP ヘルパー ---
-type R = { status: number; body: string; events: any[] };
+type R = { status: number; body: string; events: any[]; headers: Record<string, any> };
 function req(port: number, method: string, url: string, opts: { token?: string; body?: string } = {}): Promise<R> {
   return new Promise((resolve, reject) => {
     const r = https.request({ host: "127.0.0.1", port, method, path: url, rejectUnauthorized: false,
@@ -76,7 +81,7 @@ function req(port: number, method: string, url: string, opts: { token?: string; 
       res.on("data", (c) => (body += c));
       res.on("end", () => {
         const events = body.split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
-        resolve({ status: res.statusCode!, body, events });
+        resolve({ status: res.statusCode!, body, events, headers: res.headers });
       });
     });
     r.on("error", reject);
@@ -92,6 +97,33 @@ test("GET / は合言葉なしで HTML を返し、キャッシュさせない",
   const r = await req(port, "GET", "/");
   assert.equal(r.status, 200);
   assert.match(r.body, /version:/);
+});
+
+test("全レスポンスにセキュリティヘッダが付き、CSP は HTML にだけ付く", async () => {
+  const port = await startServer();
+  const html = await req(port, "GET", "/");
+  const unauth = await req(port, "GET", "/repos");
+  const authed = await req(port, "GET", "/repos", { token: TOKEN });
+  for (const r of [html, unauth, authed]) {
+    assert.equal(r.headers["x-content-type-options"], "nosniff");
+    assert.equal(r.headers["referrer-policy"], "no-referrer");
+    assert.equal(r.headers["x-frame-options"], "DENY");
+    assert.equal(r.headers["cross-origin-resource-policy"], "same-origin");
+  }
+  assert.match(html.headers["content-security-policy"], /default-src 'none'.*frame-ancestors 'none'/);
+  assert.equal(unauth.headers["cache-control"], "no-store");
+  assert.equal(authed.headers["content-security-policy"], undefined);
+});
+
+test("LAN_IP が未指定なら起動に失敗する", async () => {
+  const code = await new Promise<number | null>((resolve) => {
+    const p = spawn(process.execPath, [path.join(HERE, "server.ts")], {
+      cwd: T, stdio: "ignore",
+      env: { ...process.env, LAN_IP: "", PORT: "0", TOKEN, REPOS_DIR: REPOS },
+    });
+    p.on("exit", resolve);
+  });
+  assert.notEqual(code, 0);
 });
 
 test("合言葉がない・違う場合は 401", async () => {
@@ -171,6 +203,9 @@ test("agy には書き込み拒否と機密ファイルの読み取り拒否が�
   assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", ".env")})`));
   assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", "secrets", "k.txt")})`));
   assert.match(log, /--mode accept-edits/);
+  // 拡張した機密パターン（鍵・認証情報）。.pub は公開鍵なので対象外
+  for (const f of ["deep/x/Server.PEM", "id_rsa", ".npmrc"]) assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", f)})`), f);
+  assert.ok(!log.includes("id_rsa.pub"));
 });
 
 test("agy が失敗したら『失敗しました』を返し、その後の質問は受け付ける", async () => {

@@ -32,11 +32,15 @@ root_real="$(cd "$ROOT" 2>/dev/null && pwd -P)" || die "対象ディレクトリ
 case "$top" in "$root_real"/*) ;; *) die "対象外のディレクトリです" ;; esac
 
 # --- 機密パスは常に除外（過去に消した .env 等の履歴も出さない）---
-EXCL=(':(exclude,icase,glob)**/.env*' ':(exclude,icase,glob)**/secrets/**')
+# server.ts の SECRET_FILE と同じ定義にそろえること
+SECRET_GLOBS=('.env*' '*.pem' '*.key' '*.p12' '*.pfx' 'id_rsa' 'id_dsa' 'id_ecdsa' 'id_ed25519' '.npmrc' '.netrc' '.pgpass' '.htpasswd' '.git-credentials' 'credentials.json')
+EXCL=(':(exclude,icase,glob)**/secrets/**')
+for g in "${SECRET_GLOBS[@]}"; do EXCL+=(":(exclude,icase,glob)**/$g"); done
 
 is_secret_path() {
-  local p="$1"
-  [[ "${p,,}" =~ (^|/)\.env[^/]*$ ]] || [[ "${p,,}" =~ (^|/)secrets(/|$) ]]
+  local p="${1,,}"
+  [[ "$p" =~ (^|/)secrets(/|$) ]] && return 0
+  [[ "$p" =~ (^|/)(\.env[^/]*|[^/]*\.(pem|key|p12|pfx)|id_(rsa|dsa|ecdsa|ed25519)|\.npmrc|\.netrc|\.pgpass|\.htpasswd|\.git-credentials|credentials\.json)$ ]]
 }
 
 check_path() {

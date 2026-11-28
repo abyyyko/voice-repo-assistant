@@ -13,8 +13,10 @@ g() { git -C "$T/repos/r" -c user.name=t -c user.email=t@t "$@"; }
 g init -q -b main
 echo one > "$T/repos/r/a.txt"; mkdir -p "$T/repos/r/secrets"
 echo "TOPSECRET=1" > "$T/repos/r/.env"; echo "KEYSECRET" > "$T/repos/r/secrets/k.txt"
+mkdir -p "$T/repos/r/deep"; echo "PEMSECRET" > "$T/repos/r/deep/Server.PEM"; echo "RSASECRET" > "$T/repos/r/id_rsa"; echo "NPMSECRET" > "$T/repos/r/.npmrc"
+echo "PUBOK" > "$T/repos/r/id_rsa.pub"
 ( cd "$T/repos/r" && git add -A && git -c user.name=t -c user.email=t@t commit -qm "初回コミット（.envを誤って含む）" )
-g rm -q --cached .env secrets/k.txt && rm "$T/repos/r/.env" "$T/repos/r/secrets/k.txt"
+g rm -q --cached .env secrets/k.txt deep/Server.PEM id_rsa .npmrc && rm "$T/repos/r/.env" "$T/repos/r/secrets/k.txt" "$T/repos/r/deep/Server.PEM" "$T/repos/r/id_rsa" "$T/repos/r/.npmrc"
 echo two >> "$T/repos/r/a.txt"
 ( cd "$T/repos/r" && git add -A && git -c user.name=t -c user.email=t@t commit -qm "機密を削除して a.txt を更新" )
 ln -s .env "$T/repos/r/link"; echo "PRIVATE" > "$T/outside/x"
@@ -87,6 +89,12 @@ nocontain "-S で .env" "TOPSECRET" log -STOPSECRET -p
 nocontain "stat に .env" "\.env *|" show "$FIRST" --stat
 nocontain "name-only に secrets" "^secrets/" log --name-only --all
 nocontain "パス指定で .env" "TOPSECRET" log -p -- .env
+nocontain "log -p に pem" "PEMSECRET" log -p --all
+nocontain "log -p に id_rsa" "RSASECRET" log -p --all
+nocontain "log -p に .npmrc" "NPMSECRET" log -p --all
+contain "id_rsa.pub は対象外" "PUBOK" log -p --all
+deny "blame pem" blame -- deep/Server.PEM
+deny "blame id_rsa" blame -- id_rsa
 
 # --- 実行場所の制限 ---
 if ( cd "$T/outside" && "$T/rh" log ) >/dev/null 2>&1; then fail=$((fail+1)); echo "NG: 対象外ディレクトリで動いた"; else pass=$((pass+1)); fi

@@ -91,6 +91,8 @@ if ! sudo test -f /etc/voicebot.env; then
   echo "TOKEN=$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)" | sudo tee /etc/voicebot.env >/dev/null
   sudo chmod 600 /etc/voicebot.env
 fi
+# 待ち受けアドレス。既に書かれていれば維持し、無ければ追記する（旧版の env からの移行も兼ねる）
+sudo grep -q '^LAN_IP=' /etc/voicebot.env || echo "LAN_IP=$LAN_IP" | sudo tee -a /etc/voicebot.env >/dev/null
 
 # --- systemd: 同期タイマー + サーバー常駐 ---
 sudo install -m 644 "$HERE"/systemd/voice-sync.service "$HERE"/systemd/voice-sync.timer "$HERE"/systemd/voicebot.service /etc/systemd/system/

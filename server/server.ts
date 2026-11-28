@@ -9,6 +9,9 @@ const ROOT = process.env.REPOS_DIR ?? "/home/voicebot/repos";
 const TOKEN = process.env.TOKEN!;
 if (!TOKEN || TOKEN.length < 16) throw new Error("TOKEN は16文字以上");
 const PORT = Number(process.env.PORT ?? 8443);
+// LAN 側のアドレスだけで待ち受ける（0.0.0.0 で全インターフェースに出さない）
+const LAN_IP = process.env.LAN_IP;
+if (!LAN_IP) throw new Error("LAN_IP が未設定です（/etc/voicebot.env に LAN_IP=<サーバーのIP> を追記してください）");
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 120_000);
 const DAILY_LIMIT = 200;
 const EFFORT = process.env.EFFORT ?? "low";
@@ -33,15 +36,19 @@ function checkToken(ip: string, t: unknown): boolean {
   return false;
 }
 
+// 機密ファイルのファイル名（小文字化して判定）。repo-history の is_secret_path / EXCL と同じ定義にそろえること
+const SECRET_FILE = /^\.env|\.(pem|key|p12|pfx)$|^id_(rsa|dsa|ecdsa|ed25519)$|^(\.npmrc|\.netrc|\.pgpass|\.htpasswd|\.git-credentials|credentials\.json)$/;
+const SECRET_MAX_DEPTH = 32;
+
 // agy の deny ルールはワイルドカード不可（絶対パス完全一致のみ）なので、機密ファイルを列挙して渡す
 function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
-  if (depth > 8) return [];
+  if (depth > SECRET_MAX_DEPTH) { console.warn(`機密ファイルの探索が深さ上限に達しました: ${dir}`); return []; }
   const out: string[] = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (e.name === ".git" || e.name === "node_modules") continue;
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) out.push(...findSecrets(full, inSecrets || e.name === "secrets", depth + 1));
-    else if (inSecrets || e.name === ".env" || e.name.startsWith(".env.")) out.push(full);
+    if (e.isDirectory()) out.push(...findSecrets(full, inSecrets || e.name.toLowerCase() === "secrets", depth + 1));
+    else if (inSecrets || SECRET_FILE.test(e.name.toLowerCase())) out.push(full);
   }
   return out;
 }
@@ -115,6 +122,16 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
 }
 
 const htmlUrl = new URL("./index.html", import.meta.url);  // リクエストごとに読み直す(再起動不要)
+// 全レスポンスに付けるセキュリティヘッダ（HSTS は mkcert の IP 証明書では効かないので付けない）
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "Cache-Control": "no-store",
+};
+// index.html はインライン script/style を使うので unsafe-inline が必要。外部読み込みはすべて遮断する
+const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const json = (res: any, code: number, obj: unknown) => {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(JSON.stringify(obj));
@@ -124,9 +141,10 @@ https.createServer(
   { key: fs.readFileSync("key.pem"), cert: fs.readFileSync("cert.pem") },
   async (req, res) => {
     try {
+      for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);  // writeHead の指定で上書きされる（HTML の no-cache 等）
       const ip = req.socket.remoteAddress ?? "";
       if (req.method === "GET" && req.url === "/") {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": CSP });
         return res.end(fs.readFileSync(htmlUrl));
       }
       if (!checkToken(ip, req.headers["x-token"])) return json(res, 401, { error: "unauthorized" });
@@ -170,4 +188,4 @@ https.createServer(
       if (!res.headersSent) json(res, 500, { error: "内部エラー" });
     }
   }
-).listen(PORT, "0.0.0.0", () => console.log(`listening on ${PORT}`));
+).listen(PORT, LAN_IP, () => console.log(`listening on ${LAN_IP}:${PORT}`));
