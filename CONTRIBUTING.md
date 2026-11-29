@@ -15,7 +15,7 @@
 
 ## ブランチ名
 
-`<type>/<要約>`。メンテナの作業は `<type>/task-NN-要約`（例: `feat/task-06-history`）。
+`<type>/<要約>`。Issue があれば `<type>/NN-要約`（例: `feat/3-history`）。
 
 ## コミットメッセージ
 
