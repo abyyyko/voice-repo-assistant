@@ -6,13 +6,14 @@
 
 ## 進行中
 
-（なし）
+- [ ] task-16 ブランチ戦略（PR・squash merge）と CONTRIBUTING・Issue/PR テンプレートの整備、タスク管理を Issues へ移す方針の明記
 
 ## 未着手
 
 公開に向けたセキュリティ対策を優先（上から順に着手）。
 
 - [ ] task-14 GitHub 側の設定（Secret scanning・Push protection・main の branch protection。private で作成→設定→public 化の順）
+- [ ] task-17 未着手タスクを GitHub Issues へ移行し、`TASKS.md` を完了履歴のみにする（task-14 の後、public 化の前。CLAUDE.md の作業進行ルールも更新）
 - [ ] task-05 10分無音での自動終了（`index.html`）のブラウザ確認テスト
 - [ ] task-06 会話履歴の保存・再開
 - [ ] task-07 音声認識の言語・話者の設定 UI
