@@ -1,26 +1,19 @@
 # タスク管理
 
-ファイルベースの簡易タスク表。1タスク1行で、状態の変化に合わせて行を移動する。
-書式: `- [ ] task-NN 内容（補足）`。ID は連番で採番し、再利用しない。
-完了したら `[x]` にして「完了」へ移し、日付とコミットを付ける。
+タスクは GitHub Issues で管理する: https://github.com/abyyyko/voice-repo-assistant/issues
+このファイルは、Issues へ移行する前（task-NN 時代）の完了履歴のみを残す。新しい作業は Issue を作り、番号を ID とする（コミットは `[#NN]`）。
 
-## 進行中
+## 移行した未着手タスク
 
-（なし）
-
-## 未着手
-
-公開に向けたセキュリティ対策を優先（上から順に着手）。
-
-- [ ] task-14 GitHub 側の設定（Secret scanning・Push protection・main の branch protection。private で作成→設定→public 化の順）
-- [ ] task-17 未着手タスクを GitHub Issues へ移行し、`TASKS.md` を完了履歴のみにする（task-14 の後、public 化の前。CLAUDE.md の作業進行ルールも更新）
-- [ ] task-05 10分無音での自動終了（`index.html`）のブラウザ確認テスト
-- [ ] task-06 会話履歴の保存・再開
-- [ ] task-07 音声認識の言語・話者の設定 UI
-- [ ] task-08 複数端末から同時接続したときの扱い
+- task-14 → #1（公開後に設定する GitHub のセキュリティ機能。private では使えないため public 化と同時に実施）
+- task-05 → #2
+- task-06 → #3
+- task-07 → #4
+- task-08 → #5
 
 ## 完了
 
+- [x] task-17 未着手タスクを GitHub Issues（#1〜#5）へ移行し、このファイルを完了履歴のみにした（2026-11-29）
 - [x] task-16 ブランチ戦略（PR・squash merge）と CONTRIBUTING・Issue/PR テンプレートの整備、タスク管理を Issues へ移す方針の明記（2026-11-29, `85a5457`）
 - [x] task-15 再点検のセキュリティ対策漏れ修正（agy からリポジトリ外の秘密と TOKEN を隠す、repos を読み取り専用化、systemd ハードニング、CA フィンガープリント表示）（2026-11-29, `2278b22`）
 - [x] task-11 公開前スキャン（gitleaks）と履歴の作者情報の整理。全履歴の作者・コミッターと LICENSE・ドキュメント内の本名を匿名の別名義＋noreply に書き換え（2026-11-29）
