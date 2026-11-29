@@ -12,7 +12,6 @@
 
 公開に向けたセキュリティ対策を優先（上から順に着手）。
 
-- [ ] task-11 公開前スキャン（gitleaks 等）と履歴の作者情報の整理
 - [ ] task-14 GitHub 側の設定（Secret scanning・Push protection・main の branch protection。private で作成→設定→public 化の順）
 - [ ] task-05 10分無音での自動終了（`index.html`）のブラウザ確認テスト
 - [ ] task-06 会話履歴の保存・再開
@@ -21,11 +20,12 @@
 
 ## 完了
 
-- [x] task-13 GitHub トークンをやめ、リポジトリごとの読み取り専用 deploy key（SSH）でクローン・同期する（task-12 を統合）（2026-11-29, `b7f6aa2`）
+- [x] task-11 公開前スキャン（gitleaks）と履歴の作者情報の整理。全履歴の作者・コミッターと LICENSE・ドキュメント内の本名を匿名の別名義＋noreply に書き換え（2026-11-29）
+- [x] task-13 GitHub トークンをやめ、リポジトリごとの読み取り専用 deploy key（SSH）でクローン・同期する（task-12 を統合）（2026-11-29, `c9fd348`）
 - [x] task-12 `.env` の削除は REPOS 等も失い不便なため取り下げ。task-13（deploy key 化）に統合（2026-11-29）
-- [x] task-01 README を追加（2026-11-28, `d79cca2`）
-- [x] task-02 `server.ts` の結合テストを追加（2026-11-28, `b041f08`）
-- [x] task-03 ファイルベースのタスク管理（TASKS.md）を導入（2026-11-28, `4dcd60e`）
-- [x] task-04 利用者向けエラー表示の点検・修正（2026-11-28, `3e6de89`。デプロイ済み）
-- [x] task-10 公開前の `server.ts` 強化（LAN_IP バインド、機密パターン拡張、セキュリティヘッダ）（2026-11-29, `4533b6c`）
-- [x] task-09 公開準備のドキュメント（LICENSE・SECURITY.md・README の脅威モデル追記）（2026-11-29, `dac3f96`）
+- [x] task-01 README を追加（2026-11-28, `b249a81`）
+- [x] task-02 `server.ts` の結合テストを追加（2026-11-28, `6489be2`）
+- [x] task-03 ファイルベースのタスク管理（TASKS.md）を導入（2026-11-28, `5408a97`）
+- [x] task-04 利用者向けエラー表示の点検・修正（2026-11-28, `d213787`。デプロイ済み）
+- [x] task-10 公開前の `server.ts` 強化（LAN_IP バインド、機密パターン拡張、セキュリティヘッダ）（2026-11-29, `0d8360a`）
+- [x] task-09 公開準備のドキュメント（LICENSE・SECURITY.md・README の脅威モデル追記）（2026-11-29, `2d729dd`）
