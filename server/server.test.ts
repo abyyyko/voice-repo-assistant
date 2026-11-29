@@ -43,6 +43,7 @@ const ok = (id: string) => line({ event: "result", result: { status: "SUCCESS", 
 
 fs.writeFileSync(path.join(BIN, "agy"), `#!/bin/bash
 printf 'CALL %s\\n' "$*" >> "${ARGS_LOG}"
+[ -n "\${TOKEN:-}" ] && echo "TOKEN_LEAKED" >> "${ARGS_LOG}"
 trap 'touch "${KILLED}"; exit 143' TERM
 case "$(cat "${MODE}")" in
   ok)      echo '${tool("read_file", "ACTIVE")}'; echo '${delta("こんにちは。")}'; echo '${delta("元気です。")}'; echo '${ok("conv-1")}' ;;
@@ -215,6 +216,10 @@ test("agy には書き込み拒否と機密ファイルの読み取り拒否が�
   assert.ok(!log.includes("id_rsa.pub"));
   assert.ok(!log.includes("secrets.txt"));
   assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", "Secrets", "k2.txt")})`));  // リンク先の中身も隠す
+  // リポジトリ外の秘密（agy の認証情報・TLS 秘密鍵）も隠し、合言葉は agy の環境変数に渡さない
+  assert.ok(log.includes(`read_file(${path.join(os.homedir(), ".gemini", "oauth_creds.json")})`));
+  assert.match(log, /read_file\([^)]*key\.pem\)/);
+  assert.doesNotMatch(log, /TOKEN_LEAKED/);
 });
 
 test("agy が失敗したら『失敗しました』を返し、その後の質問は受け付ける", async () => {

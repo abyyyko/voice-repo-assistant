@@ -59,6 +59,17 @@ function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
   return out;
 }
 
+// agy に読ませたくない、リポジトリ外の秘密（deploy key・agy の OAuth 認証情報・TLS 秘密鍵）
+function hostSecrets(): string[] {
+  const home = os.homedir(), out = [
+    path.join(home, ".git-credentials"),  // 旧方式の GH_TOKEN
+    path.join(home, ".gemini", "oauth_creds.json"),
+    path.resolve("key.pem"), path.resolve("cert.pem"),
+  ];
+  try { for (const f of fs.readdirSync(path.join(home, ".ssh"))) out.push(path.join(home, ".ssh", f)); } catch { /* .ssh が無ければ何もしない */ }
+  return out;
+}
+
 function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, signal: AbortSignal): Promise<void> {
   const s = sessions.get(repo);
   const cwd = path.join(ROOT, repo);
@@ -76,7 +87,7 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
         allow: [`command(${REPO_HISTORY})`],
         deny: [
           "write_file(*)",
-          `read_file(${path.join(os.homedir(), ".git-credentials")})`,  // GH_TOKEN が入っている
+          ...hostSecrets().map((f) => `read_file(${f})`),
           ...findSecrets(cwd).map((f) => `read_file(${f})`),
         ],
       },
@@ -84,7 +95,9 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
     ...(s ? ["--conversation", s.id] : []),
   ];
   return new Promise((resolve, reject) => {
-    const p = spawn("agy", args, { cwd, env: { ...process.env }, signal });
+    // 合言葉（TOKEN）は agy に渡さない（/proc/*/environ などから読まれないように）
+    const { TOKEN: _omit, ...agyEnv } = process.env;
+    const p = spawn("agy", args, { cwd, env: agyEnv, signal });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; p.kill("SIGKILL"); }, TIMEOUT_MS);
     let buf = "", err = "", ok = false, got = false, convId = "", lastText = -1, lastToolErr = -1, lastProg = "";

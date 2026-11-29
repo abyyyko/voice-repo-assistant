@@ -7,5 +7,7 @@ S="$(mktemp -d)"; cp "$(mkcert -CAROOT)/rootCA.pem" "$S/rootCA.crt"
 sudo ufw allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null
 trap 'sudo ufw delete allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null; rm -rf "$S"' EXIT
 echo "スマホで開く: http://$LAN_IP:8000/rootCA.crt   (終わったら Ctrl+C)"
+echo "証明書の SHA-256 フィンガープリント（スマホの証明書詳細と一致するか必ず確認）:"
+openssl x509 -noout -fingerprint -sha256 -in "$S/rootCA.crt"
 command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "http://$LAN_IP:8000/rootCA.crt" || true
 cd "$S" && python3 -m http.server 8000 --bind "$LAN_IP"

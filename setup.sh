@@ -183,6 +183,8 @@ CA="$(mkcert -CAROOT)/rootCA.pem"
 S="$(mktemp -d)"; cp "$CA" "$S/rootCA.crt"
 echo; echo "スマホのブラウザで次を開いて証明書を入れ、信頼設定してください:"
 echo "  http://$LAN_IP:8000/rootCA.crt"
+echo "証明書の SHA-256 フィンガープリント（スマホの証明書詳細と一致するか必ず確認）:"
+openssl x509 -noout -fingerprint -sha256 -in "$S/rootCA.crt"
 command -v qrencode >/dev/null && qrencode -t ANSIUTF8 "http://$LAN_IP:8000/rootCA.crt" || true
 echo "(入れ終わったら Ctrl+C)"
 sudo ufw allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/null

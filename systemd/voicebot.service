@@ -16,7 +16,17 @@ RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/home/voicebot
+# agy から deploy key を見せず、リポジトリを書き換えさせない（同期は voice-sync.service が行う）
+InaccessiblePaths=/home/voicebot/.ssh
+ReadOnlyPaths=/home/voicebot/repos
 PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target
