@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 一括セットアップ。普段のユーザーで実行する（内部で sudo を使う）。
 #   ./setup.sh                      # 対話で聞く
-#   GH_TOKEN=... REPOS="you/a you/b" ./setup.sh   # 非対話
-#   .env（.env.example を参照）に GH_TOKEN / REPOS を書いておけば自動で読み込む
+#   REPOS="you/a you/b" ./setup.sh  # 非対話（deploy key を登録済みの場合）
+#   .env（.env.example を参照）に REPOS 等を書いておけば自動で読み込む
+# GitHub へはリポジトリごとの読み取り専用 deploy key（SSH）で接続する。トークンは使わない。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
@@ -10,14 +11,25 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ENV_FILE="${ENV_FILE:-$HERE/.env}"
 if [ -f "$ENV_FILE" ]; then
   while IFS='=' read -r k v; do
-    case "$k" in GH_TOKEN|REPOS|LAN_IP|LAN_CIDR) [ -n "${!k:-}" ] || export "$k=${v%\"}" ;; esac
+    case "$k" in REPOS|LAN_IP|LAN_CIDR) [ -n "${!k:-}" ] || export "$k=${v%\"}" ;; esac
   done < <(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/=\"/=/' "$ENV_FILE" | grep -E '^[A-Z_]+=')
 fi
 
+# 旧方式の GH_TOKEN が .env に残っていたら削除を促す（もう使わない）
+if [ -f "$ENV_FILE" ] && grep -qE '^[[:space:]]*GH_TOKEN=.' "$ENV_FILE"; then
+  echo "注意: $ENV_FILE に GH_TOKEN が残っています。使わないので行を削除してください。"
+fi
+
 # --- 入力 ---
-if [ -z "${GH_TOKEN:-}" ]; then read -rsp "GitHub 読み取り専用トークン: " GH_TOKEN; echo; fi
 if [ -z "${REPOS:-}" ]; then read -rp "リポジトリ(スペース区切り 例: you/a you/b): " REPOS; fi
-: "${GH_TOKEN:?}" "${REPOS:?}"
+: "${REPOS:?}"
+for r in $REPOS; do
+  [[ "$r" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "リポジトリの書式が不正です: $r（owner/repo の形で指定）"; exit 1; }
+done
+# 旧方式（トークン）の名残があれば、最後に失効を案内する
+OLD_PAT=0; sudo test -f /home/voicebot/.git-credentials && OLD_PAT=1
+# リポジトリ owner/repo から、SSH の別名と鍵ファイル名に使う識別子を作る
+slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '-'; }
 
 # --- LAN情報を自動検出 ---
 LAN_IP="${LAN_IP:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}"
@@ -36,16 +48,67 @@ sudo install -o voicebot -g voicebot -m 600 "$HERE/server/server.ts" "$HERE/serv
 # 履歴調査ラッパーは root 所有（voicebot が書き換えられないように）
 sudo install -o root -g root -m 755 "$HERE/server/repo-history" /usr/local/bin/repo-history
 
-# --- クローン（git履歴あり、push禁止）---
-sudo -iu voicebot env GH_TOKEN="$GH_TOKEN" REPOS="$REPOS" bash <<'EOF'
+# --- deploy key（リポジトリごとの読み取り専用 SSH 鍵）---
+# GitHub は同じ鍵を複数リポジトリに登録させないので、リポジトリごとに鍵を作る
+sudo -iu voicebot env REPOS="$REPOS" bash <<'EOF'
 set -euo pipefail
-git config --global credential.helper store
 umask 077
-echo "https://x-access-token:${GH_TOKEN}@github.com" > ~/.git-credentials
+install -d -m 700 ~/.ssh
+# known_hosts は GitHub が公開している鍵一覧（HTTPS）から作る（ssh-keyscan の初回信頼はしない）
+if python3 -I - > ~/.ssh/known_hosts.new <<'PY'
+import json, urllib.request
+for k in json.load(urllib.request.urlopen("https://api.github.com/meta", timeout=20))["ssh_keys"]:
+    print("github.com", k)
+PY
+then [ -s ~/.ssh/known_hosts.new ] && mv ~/.ssh/known_hosts.new ~/.ssh/known_hosts
+else rm -f ~/.ssh/known_hosts.new; [ -s ~/.ssh/known_hosts ] || { echo "GitHub のホスト鍵を取得できませんでした"; exit 1; }
+fi
+: > ~/.ssh/config.new
+for r in $REPOS; do
+  s="$(printf '%s' "$r" | tr -c 'A-Za-z0-9' '-')"
+  [ -f ~/.ssh/deploy_"$s" ] || ssh-keygen -q -t ed25519 -N "" -C "voicebot-deploy:$r" -f ~/.ssh/deploy_"$s"
+  cat >> ~/.ssh/config.new <<CFG
+Host github-$s
+  HostName github.com
+  User git
+  IdentityFile ~/.ssh/deploy_$s
+  IdentitiesOnly yes
+  StrictHostKeyChecking yes
+  BatchMode yes
+CFG
+done
+mv ~/.ssh/config.new ~/.ssh/config
+# 旧方式（トークン）の認証情報は削除する
+rm -f ~/.git-credentials
+git config --global --unset-all credential.helper || true
+EOF
+
+# 各リポジトリへ接続できるか確認し、未登録なら公開鍵と登録先を表示して待つ
+while :; do
+  NG=()
+  for r in $REPOS; do
+    sudo -iu voicebot git ls-remote "git@github-$(slug "$r"):$r.git" HEAD >/dev/null 2>&1 || NG+=("$r")
+  done
+  [ "${#NG[@]}" -eq 0 ] && break
+  echo; echo "次のリポジトリに deploy key を登録してください（Allow write access は付けない）:"
+  for r in "${NG[@]}"; do
+    echo; echo "■ $r  https://github.com/$r/settings/keys/new"
+    sudo cat "/home/voicebot/.ssh/deploy_$(slug "$r").pub"
+  done
+  [ -t 0 ] || { echo "非対話実行のため中断します。登録後に再実行してください"; exit 1; }
+  echo; read -rp "登録したら Enter（Ctrl+C で中断）: " _
+done
+
+# --- クローン（git履歴あり、push禁止）---
+sudo -iu voicebot env REPOS="$REPOS" bash <<'EOF'
+set -euo pipefail
+umask 077
 cd ~/repos
 for r in $REPOS; do
   n="$(basename "$r")"
-  [ -d "$n" ] || git clone "https://github.com/$r.git"
+  u="git@github-$(printf '%s' "$r" | tr -c 'A-Za-z0-9' '-'):$r.git"
+  [ -d "$n" ] || git clone "$u"
+  git -C "$n" remote set-url origin "$u"  # 旧方式（https＋トークン）のクローンも SSH に切り替える
   # 既存の浅いクローンは履歴を取得して完全にする
   # 通信が止まったら中断して再試行する（無言で固まらないように）
   if [ "$(git -C "$n" rev-parse --is-shallow-repository)" = true ]; then
@@ -129,3 +192,7 @@ trap 'sudo ufw delete allow from "$LAN_CIDR" to any port 8000 proto tcp >/dev/nu
 echo
 echo "完了。スマホで https://$LAN_IP:8443 を開いてください。"
 echo "合言葉:  $(sudo grep TOKEN= /etc/voicebot.env | cut -d= -f2)"
+if [ "$OLD_PAT" = 1 ]; then
+  echo
+  echo "注意: 旧方式の GitHub トークンを削除しました。GitHub の Settings > Developer settings で、そのトークンを失効させてください。"
+fi

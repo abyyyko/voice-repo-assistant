@@ -19,7 +19,7 @@ flowchart LR
 
   AGY["agy (子プロセス)<br/>cwd = 対象リポジトリ<br/>write_file 全面 deny<br/>.env / secrets を deny"]
   RH["repo-history (root 所有)<br/>log / show / diff / blame のみ<br/>機密パス除外 ・ 20秒 ・ 20KB"]
-  REPOS[("/home/voicebot/repos/*<br/>push 禁止・読み取り専用トークン")]
+  REPOS[("/home/voicebot/repos/*<br/>push 禁止・読み取り専用 deploy key")]
   TIMER["voice-sync.timer<br/>10分ごと fetch + reset --hard"]
 
   SR -- "POST /ask + x-token" --> EP

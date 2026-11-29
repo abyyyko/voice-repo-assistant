@@ -12,8 +12,6 @@
 
 公開に向けたセキュリティ対策を優先（上から順に着手）。
 
-- [ ] task-12 `setup.sh` が `.env` 読み込み後にそれを削除（または削除を促す）。トークンは `.git-credentials` に移るため
-- [ ] task-13 GitHub トークンをやめて、リポジトリごとの読み取り専用 deploy key（SSH）でクローン・同期する
 - [ ] task-11 公開前スキャン（gitleaks 等）と履歴の作者情報の整理
 - [ ] task-14 GitHub 側の設定（Secret scanning・Push protection・main の branch protection。private で作成→設定→public 化の順）
 - [ ] task-05 10分無音での自動終了（`index.html`）のブラウザ確認テスト
@@ -23,6 +21,8 @@
 
 ## 完了
 
+- [x] task-13 GitHub トークンをやめ、リポジトリごとの読み取り専用 deploy key（SSH）でクローン・同期する（task-12 を統合）（2026-11-29, コミット後に記入）
+- [x] task-12 `.env` の削除は REPOS 等も失い不便なため取り下げ。task-13（deploy key 化）に統合（2026-11-29）
 - [x] task-01 README を追加（2026-11-28, `d79cca2`）
 - [x] task-02 `server.ts` の結合テストを追加（2026-11-28, `b041f08`）
 - [x] task-03 ファイルベースのタスク管理（TASKS.md）を導入（2026-11-28, `4dcd60e`）
