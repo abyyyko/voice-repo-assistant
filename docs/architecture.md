@@ -12,7 +12,7 @@ flowchart LR
   subgraph srv["server.ts (Node / HTTPS :8443 / systemd 常駐)"]
     EP["GET / ・ GET /repos<br/>POST /reset ・ POST /ask<br/>POST /transcribe (WAV → whisper-cli)<br/>POST /speak (Open JTalk / VOICEVOX → WAV)"]
     GUARD["/ask のガード<br/>合言葉(5回失敗で15分ロック)<br/>同時実行1件(他は最大15秒順番待ち) ・ 1日200回<br/>120秒タイムアウト ・ 切断で agy 停止"]
-    SES[("sessions: repo → 会話ID")]
+    SES[("sessions: agent×repo → 会話ID<br/>sessions.json に保存(再起動後も継続)")]
     EP --> GUARD
     GUARD --- SES
   end

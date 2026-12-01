@@ -106,7 +106,22 @@ const ttsEngines = () => Object.keys(ENGINES).filter((n) => ENGINES[n].enabled()
 // 合成は1件ずつ順に実行する（CPU を使い切らないように）
 let ttsTail: Promise<unknown> = Promise.resolve(), ttsWaiting = 0;
 
+// 会話ID（エージェント×リポジトリ → ID）。再起動しても会話を続けられるよう、ファイルに保存する（本文は保存しない）
+const SESSIONS_FILE = process.env.SESSIONS_FILE ?? "sessions.json";
 const sessions = new Map<string, { id: string }>();
+try {
+  const saved = JSON.parse(fs.readFileSync(SESSIONS_FILE, "utf8"));
+  for (const [k, v] of Object.entries(saved ?? {})) {
+    if (typeof (v as any)?.id === "string") sessions.set(k, { id: (v as any).id });
+  }
+} catch { /* 初回や壊れたファイルは空から始める */ }
+function saveSessions() {
+  try {
+    const tmp = `${SESSIONS_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(sessions)), { mode: 0o600 });
+    fs.renameSync(tmp, SESSIONS_FILE);
+  } catch (e) { console.warn("会話IDを保存できませんでした", e); }
+}
 let busy = false, today = "", count = 0;
 const waiters: Array<() => void> = [];   // 順番待ちの質問（先着順）
 // 処理枠を取る。空いていれば即 true、埋まっていれば最大 QUEUE_WAIT_MS まで待つ（待っている間に切断されたら false）
@@ -296,7 +311,7 @@ function askAgent(agent: string, repo: string, prompt: string, onEvent: (o: obje
       if (code === 0 && ok && got) {
         // 「調べます」と前置きしただけで、ツールが拒否されて答えに至らなかった場合は、その旨を伝える
         if (lastToolErr > lastText) onDelta("ただし、許可されていない操作があり、調べきれませんでした。");
-        sessions.set(key, { id: convId }); return resolve();
+        sessions.set(key, { id: convId }); saveSessions(); return resolve();
       }
       // 成功扱いでも回答が空のことがある(権限が必要な操作が自動拒否された等)。理由を利用者向けに返す
       if (code === 0 && ok) return reject(new Error(/permission/.test(err) ? "その操作は許可されていないので、答えられません" : "回答が得られませんでした"));
@@ -380,6 +395,7 @@ https.createServer(
 
       if (req.method === "POST" && req.url === "/reset") {
         for (const a of Object.keys(AGENTS)) sessions.delete(`${a}:${repo}`);  // 新しい話題は全エージェント分を消す
+        saveSessions();
         return json(res, 200, { ok: true });
       }
       if (req.method === "POST" && req.url === "/ask") {
