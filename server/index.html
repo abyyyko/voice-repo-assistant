@@ -37,6 +37,7 @@
   #agents button { flex: 1; min-height: 48px; border: 2px solid var(--accent); background: var(--card); color: var(--accent); font-weight: 600; font-size: 1.05em }
   #agents button[aria-checked=true] { background: var(--accent); color: #fff }
   #agent-note { font-size: .88em; color: var(--sub); min-height: 1.4em }
+  #privacy { margin: .4em 0; font-size: .85em; color: var(--danger) }
   #log { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px }
   .msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; word-break: break-word }
   .msg.me { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px }
@@ -64,8 +65,9 @@
       <label><input type="radio" name="lm" value="split">AIごとに分ける</label>
       <label><input type="radio" name="lm" value="merged">まとめて区切り線</label>
     </div>
+    <p id="privacy" role="note">⚠ 音声認識はブラウザの機能で、話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。</p>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.3 (配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.4 (音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
