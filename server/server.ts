@@ -18,7 +18,7 @@ const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 120_000);
 const DAILY_LIMIT = 200;
 const EFFORT = process.env.EFFORT ?? "low";
 const REPO_HISTORY = "/usr/local/bin/repo-history";  // 履歴調査専用ラッパー（root所有・引数検証あり）
-const MODEL = process.env.MODEL;  // agy 用。例: gemini-4-neon-low (未指定なら agy の既定)
+const AGY_MODEL = process.env.AGY_MODEL;  // agy 用。例: gemini-4-neon-low (未指定なら agy の既定)
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL;  // claude 用。例: sonnet (未指定なら claude の既定)
 
 const sessions = new Map<string, { id: string }>();
@@ -89,7 +89,7 @@ const AGENTS: Record<string, Agent> = {
       "-p", prompt + VOICE_HINT,
       "--output-format", "stream-json",
       "--effort", EFFORT,  // 思考を短くして待ち時間を減らす
-      ...(MODEL ? ["--model", MODEL] : []),
+      ...(AGY_MODEL ? ["--model", AGY_MODEL] : []),
       // plan モードは許可ルールがあってもコマンドを実行しないため accept-edits を使う。
       // 読み取り専用は「write_file 全面 deny」と「許可コマンドは repo-history のみ」で保つ
       // （非対話では許可外のコマンドは承認できず自動拒否される）

@@ -69,7 +69,7 @@ REPOS="you/a you/b" ./setup.sh
 | `PORT` | `8443` | 待ち受けポート |
 | `REPOS_DIR` | `/home/voicebot/repos` | 参照するリポジトリの置き場 |
 | `EFFORT` | `low` | agy / claude の思考量 |
-| `MODEL` | agy の既定 | agy が使うモデル |
+| `AGY_MODEL` | agy の既定 | agy が使うモデル |
 | `CLAUDE_MODEL` | claude の既定 | claude が使うモデル（例: `sonnet`） |
 
 ## 開発・更新

@@ -1,13 +1,24 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  #lm label { display: inline-block; padding: .5em .6em .5em 0; font-size: 1.05em }
+  #lm input { width: 1.3em; height: 1.3em; vertical-align: middle; margin-right: .3em }
+  button:disabled { opacity: .5 }
+</style>
 <input id="tok" type="password" placeholder="合言葉">
 <button id="load">接続</button>
 <select id="repo"></select>
 <div id="agents" role="radiogroup" aria-label="AI の種類" style="display:flex;gap:0;margin:.5em 0"></div>
+<div id="lm" style="margin:.3em 0">履歴の表示:
+  <label><input type="radio" name="lm" value="split"> AIごとに分ける</label>
+  <label><input type="radio" name="lm" value="merged"> まとめて区切り線</label>
+</div>
+<div id="agent-note" style="font-size:.9em;color:#36c"></div>
+<div style="font-size:.8em;color:#888">※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</div>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-12-01.1 (AIの切り替え(agy/claude)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-12-02.1 (履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -15,45 +26,99 @@ const api = (url, body) => fetch(url, {
   method: body ? "POST" : "GET",
   headers: { "Content-Type": "application/json", "x-token": $("tok").value },
   body: body && JSON.stringify(body) }).then((r) => r.json());
-const log = (who, s) => { const p = document.createElement("p"); p.textContent = `${who}: ${s}`; $("log").prepend(p); };
+// 画面の履歴。リポジトリ×AIごとの会話に対応させ、表示モードに合わせて描き直す（新しいものが上）
+// 「分ける」: 選択中のリポジトリ・AIの履歴だけ / 「まとめる」: 選択中リポジトリの全AIを表示し、AIが変わる所に線を入れる
+// 履歴は端末に保存する（再読み込みしても残る。サーバーの会話はメモリ上なので、再起動すると AI 側は忘れる）
+let busy = false;   // 質問を送ってから読み上げが終わるまで true
+const HIST_MAX = 200;
+let entries = [];   // { repo, agent, who, s } または { repo, sep:true, s }(新しい話題の線。AIを問わず表示)
+try { entries = JSON.parse(localStorage.getItem("hist") || "[]"); if (!Array.isArray(entries)) entries = []; } catch { entries = []; }
+let logMode = localStorage.getItem("logmode") === "merged" ? "merged" : "split";
+const curRepo = () => $("repo").value;
+const render = () => {
+  const repo = curRepo();
+  const mine = entries.filter((e) => e.repo === repo || !e.repo);   // repo なし = 接続前のエラーなど
+  const shown = mine.filter((e) => e.sep || !e.agent || logMode === "merged" || e.agent === agent);
+  const nodes = [];
+  const has = new Set();   // 「新しい話題」以降に、会話が成立した(回答が返った)AI
+  let last = "";           // 直前に表示したAI（まとめ表示で、AIが変わる所に線を入れるため）
+  // 会話の有無はモードに関わらず全履歴で数える（分ける表示で隠れている側も数えるため）
+  const hasAll = new Set();
+  for (const e of mine) { if (e.sep) hasAll.clear(); else if (e.who === "AI" && e.agent) hasAll.add(e.agent); }
+  for (const e of mine) {
+    if (e.sep) { has.clear(); last = ""; if (shown.includes(e)) nodes.push(line(e.s)); continue; }
+    if (!shown.includes(e)) { if (e.who === "AI" && e.agent) has.add(e.agent); continue; }
+    if (logMode === "merged" && e.agent) {
+      if (last && last !== e.agent) nodes.push(line(has.has(e.agent) ? `${e.agent} に切り替え（${e.agent} の前の会話の続き）` : `${e.agent} に切り替え（新しい会話。前のAIの話は知りません）`));
+      last = e.agent;
+    }
+    if (e.who === "AI" && e.agent) has.add(e.agent);
+    const p = document.createElement("p");
+    p.textContent = `${e.who === "AI" ? `AI(${e.agent})` : e.who}: ${e.s}`;
+    nodes.push(p);
+  }
+  $("log").replaceChildren(...nodes.reverse());
+  const state = hasAll.has(agent) ? "続きの会話" : "まだ会話なし";
+  $("agent-note").textContent = busy ? "回答中は切り替えられません"
+    : repo && agent ? (logMode === "split" ? `${repo} / ${agent}（${state}）を表示中` : `${repo} / ${agent} に質問します（${state}。AIごとに会話は別です）`) : "";
+};
+const line = (t) => { const d = document.createElement("div"); d.textContent = `── ${t} ──`; d.style.cssText = "text-align:center;color:#888;font-size:.85em;margin:.6em 0"; return d; };
+const save = () => { try { localStorage.setItem("hist", JSON.stringify(entries.filter((e) => e.repo).slice(-HIST_MAX))); } catch {} };
+const push = (e) => { entries.push(e); if (entries.length > HIST_MAX * 2) entries = entries.slice(-HIST_MAX); save(); render(); };
+const globalLog = (who, s, ag, repo) => push({ repo, agent: ag, who, s });
+const log = (who, s, ag = agent, repo = curRepo()) => globalLog(who, s, ag, repo);
+const logSep = (t) => push({ repo: curRepo(), sep: true, s: t });
+for (const r of document.querySelectorAll('input[name=lm]')) {
+  r.checked = r.value === logMode;
+  r.onchange = () => { logMode = r.value; localStorage.setItem("logmode", logMode); render(); };
+}
+$("repo").onchange = render;
 
 $("load").onclick = async () => {
   let list;
   try { list = await api("/repos"); } catch { return log("エラー", "サーバーに届きません"); }
   if (!Array.isArray(list)) return log("エラー", "接続できません(合言葉の間違い、再起動中、またはロック中の可能性)");
   localStorage.setItem("tok", $("tok").value);   // 成功した合言葉だけ保存
+  const keep = curRepo();
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
+  if (list.includes(keep)) $("repo").value = keep;
   await loadAgents();
 };
-// AI の種類(agy / claude)。質問ごとに選べて、会話はAIごとに別に続く。選択は端末に保存する
-let agent = localStorage.getItem("agent") || "";
+// AI の種類(agy / claude)。質問ごとに選べて、会話はAIごと・リポジトリごとに別に続く。選択は端末に保存する
+// 一覧を取れなかったときも、サーバーの既定と同じ agy で続けられるようにしておく
+let agent = localStorage.getItem("agent") || "agy";
 const loadAgents = async () => {
   let names;
-  try { names = await api("/agents"); } catch { return; }
-  if (!Array.isArray(names) || !names.length) return;
+  try { names = await api("/agents"); } catch { names = null; }
+  if (!Array.isArray(names) || !names.length) { log("エラー", "AI の一覧を取れませんでした。agy で続けます"); render(); return; }
   if (!names.includes(agent)) agent = names[0];
   $("agents").replaceChildren(...names.map((n) => {
     const b = document.createElement("button");
     b.textContent = n; b.dataset.agent = n; b.setAttribute("role", "radio");
     b.style.cssText = "flex:1;padding:.8em 0;font-size:1.1em;border:2px solid #36c;margin:0;" + (n === names[0] ? "border-radius:.5em 0 0 .5em" : n === names.at(-1) ? "border-radius:0 .5em .5em 0;border-left:0" : "border-left:0");
-    b.onclick = () => { agent = n; localStorage.setItem("agent", n); paintAgents(); log("システム", `AI を ${n} に切り替えました`); };
+    b.onclick = () => { if (busy || agent === n) return; agent = n; localStorage.setItem("agent", n); paintAgents(); render(); };
     return b;
   }));
-  paintAgents();
+  paintAgents(); render();
 };
+// 回答中(質問を送ってから読み上げが終わるまで)は、AI・リポジトリの切り替えと「新しい話題」を押せなくする
+// （回答が別の画面に入って見えなくなる / 実行中の会話を消してしまうのを防ぐ）
 const paintAgents = () => {
   for (const b of $("agents").children) {
     const on = b.dataset.agent === agent;
-    b.setAttribute("aria-checked", on);
+    b.setAttribute("aria-checked", on); b.disabled = busy;
     b.style.background = on ? "#36c" : "#fff"; b.style.color = on ? "#fff" : "#36c"; b.style.fontWeight = on ? "bold" : "normal";
+    b.style.opacity = busy ? .5 : 1;
   }
+  $("repo").disabled = busy; $("reset").disabled = busy;
 };
+const setBusy = (v) => { busy = v; paintAgents(); render(); };
 // 保存済みの合言葉があれば自動で接続
 const saved = localStorage.getItem("tok");
 if (saved) { $("tok").value = saved; $("load").click(); }
-$("reset").onclick = () => api("/reset", { repo: $("repo").value })
-  .then((r) => r.ok ? log("システム", "リセットしました") : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
-  .catch(() => log("エラー", "サーバーに届きません"));
+$("reset").onclick = () => { const repo = curRepo(); api("/reset", { repo })
+  .then((r) => r.ok ? logSep(`${repo} の会話をリセットしました（agy・claude の両方）`) : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
+  .catch(() => log("エラー", "サーバーに届きません")); };
 
 // 画面が暗くなって読み上げが止まるのを防ぐ (Screen Wake Lock。https/localhost のみ)
 let lock = null, wantLock = false;
@@ -76,7 +141,7 @@ if (!SR) log("エラー", "このブラウザは音声認識に対応してい�
 const rec = SR ? new SR() : null;
 if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
 // 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
-let talking = false, busy = false;
+let talking = false;
 const label = (t) => { $("btn").textContent = t; };
 const listen = () => {
   if (!talking || busy) return;
@@ -92,7 +157,7 @@ const resetIdle = () => {
 let gen = 0, ctl = null;   // 会話の世代と進行中リクエスト(終了時に古い応答が混ざらないように)
 const stopTalking = () => {
   gen++; ctl?.abort(); ctl = null; stopBeep();
-  talking = false; busy = false; clearTimeout(idleTimer);
+  talking = false; setBusy(false); clearTimeout(idleTimer);
   rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
 };
 // 考え中の無音が不安にならないよう、回答が来るまで5秒ごとに小さな音を鳴らす
@@ -142,13 +207,15 @@ if (rec) {
     const r = e.results[e.resultIndex];
     if (busy || !r.isFinal) return;
     const text = r[0].transcript;
-    busy = true; rec.stop();   // 回答中はマイクを閉じる
+    const my_agent = agent, my_repo = curRepo();   // 質問は開始時のAI・リポジトリで扱い、履歴もそこに残す
+    const log = (who, s) => globalLog(who, s, my_agent, my_repo);
+    setBusy(true); rec.stop();   // 回答中はマイクを閉じる
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
-    busy = true; resetIdle();
+    resetIdle();
     log("あなた", text); label("考え中…"); startBeep();
     let pending = 0, finished = false, over = false, rest = "", full = "", wd = null, ended = false;
     const ests = [];   // 読み上げ待ちの文ごとの想定時間(ms)
-    const done = () => { if (over || !alive()) return; over = true; clearTimeout(wd); busy = false; resetIdle(); listen(); };
+    const done = () => { if (over || !alive()) return; over = true; clearTimeout(wd); setBusy(false); resetIdle(); listen(); };
     // 読み上げが進まなくなった場合(Android の onend 不発など)に強制的に先へ進める。長い文は待つ
     const kick = (ms) => {
       clearTimeout(wd);
@@ -193,12 +260,11 @@ if (rec) {
       if (!acked && !full) { acked = true; speak("調べています。"); }
     };
     ctl = new AbortController();
-    const my_agent = agent;   // 回答中に切り替えても、この質問は開始時のAIで扱う
     try {
       const res = await fetch("/ask", {
         method: "POST", signal: ctl.signal,
         headers: { "Content-Type": "application/json", "x-token": $("tok").value },
-        body: JSON.stringify({ repo: $("repo").value, text, agent: my_agent }) });
+        body: JSON.stringify({ repo: my_repo, text, agent: my_agent }) });
       if (!res.body || !(res.headers.get("content-type") || "").includes("ndjson")) {
         const r = await res.json().catch(() => ({}));
         throw new Error(res.status === 401 ? "合言葉が違うか、ロックされています" : r.error || "通信に失敗しました");
@@ -224,7 +290,7 @@ if (rec) {
       if (!ended && alive()) pushError("応答が途中で終わりました");
       speak(rest); rest = "";
       stopBeep();
-      if (alive() && full.trim()) log(`AI(${my_agent})`, full.trim());
+      if (alive() && full.trim()) log("AI", full.trim());
       finished = true; finish();
     } catch (err) {
       stopBeep();
