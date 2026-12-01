@@ -69,6 +69,7 @@ REPOS="you/a you/b" ./setup.sh
 | `LAN_IP` | （必須） | 待ち受けるサーバーの LAN アドレス（未設定だと起動しない）。`setup.sh` が書き込む |
 | `PORT` | `8443` | 待ち受けポート |
 | `REPOS_DIR` | `/home/voicebot/repos` | 参照するリポジトリの置き場 |
+| `SESSIONS_FILE` | `sessions.json`（実行ディレクトリ） | 会話IDの保存先。再起動後も会話を続けるために使う（会話の本文は保存しない） |
 | `EFFORT` | `low` | agy / claude の思考量 |
 | `AGY_MODEL` | agy の既定 | agy が使うモデル |
 | `CLAUDE_MODEL` | claude の既定 | claude が使うモデル（例: `sonnet`） |
