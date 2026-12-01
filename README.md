@@ -1,6 +1,6 @@
 # voicebot
 
-スマホのブラウザから音声で質問すると、サーバー上の AI（`agy`）が GitHub リポジトリの内容を読んで、音声で答えてくれる LAN 内向けのボットです。
+スマホのブラウザから音声で質問すると、サーバー上の AI（`agy` または `claude`。画面上部のボタンで切り替え）が GitHub リポジトリの内容を読んで、音声で答えてくれる LAN 内向けのボットです。
 
 ## 構成
 
@@ -45,7 +45,7 @@
 
 ## セットアップ
 
-前提: Ubuntu 系 Linux、`sudo` 権限、`ufw`、`agy`（実行ユーザーにインストール済み）。
+前提: Ubuntu 系 Linux、`sudo` 権限、`ufw`、`agy`（実行ユーザーにインストール済み）。`claude` も使う場合は、同じユーザーに Claude Code をインストールしてログインしておく（未導入なら claude を選んだときだけ失敗する）。
 
 ```bash
 ./setup.sh
@@ -68,8 +68,9 @@ REPOS="you/a you/b" ./setup.sh
 | `LAN_IP` | （必須） | 待ち受けるサーバーの LAN アドレス（未設定だと起動しない）。`setup.sh` が書き込む |
 | `PORT` | `8443` | 待ち受けポート |
 | `REPOS_DIR` | `/home/voicebot/repos` | 参照するリポジトリの置き場 |
-| `EFFORT` | `low` | agy の思考量 |
-| `MODEL` | agy の既定 | 使うモデル |
+| `EFFORT` | `low` | agy / claude の思考量 |
+| `MODEL` | agy の既定 | agy が使うモデル |
+| `CLAUDE_MODEL` | claude の既定 | claude が使うモデル（例: `sonnet`） |
 
 ## 開発・更新
 

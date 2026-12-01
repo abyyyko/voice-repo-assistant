@@ -18,7 +18,8 @@ const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 120_000);
 const DAILY_LIMIT = 200;
 const EFFORT = process.env.EFFORT ?? "low";
 const REPO_HISTORY = "/usr/local/bin/repo-history";  // 履歴調査専用ラッパー（root所有・引数検証あり）
-const MODEL = process.env.MODEL;  // 例: gemini-4-neon-low (未指定なら agy の既定)
+const MODEL = process.env.MODEL;  // agy 用。例: gemini-4-neon-low (未指定なら agy の既定)
+const CLAUDE_MODEL = process.env.CLAUDE_MODEL;  // claude 用。例: sonnet (未指定なら claude の既定)
 
 const sessions = new Map<string, { id: string }>();
 let busy = false, today = "", count = 0;
@@ -70,54 +71,107 @@ function hostSecrets(): string[] {
   return out;
 }
 
-function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, signal: AbortSignal): Promise<void> {
-  const s = sessions.get(repo);
-  const cwd = path.join(ROOT, repo);
-  const args = [
-    "-p", prompt + `\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。変更履歴・作者・いつ入ったかは ${REPO_HISTORY} だけをシェルで実行して調べて（log / show / diff / blame。例: ${REPO_HISTORY} log --max-count=10）。それ以外のシェルコマンドは使わず、ファイル読み取りツールで調べて）`,
-    "--output-format", "stream-json",
-    "--effort", EFFORT,  // 思考を短くして待ち時間を減らす
-    ...(MODEL ? ["--model", MODEL] : []),
-    // plan モードは許可ルールがあってもコマンドを実行しないため accept-edits を使う。
-    // 読み取り専用は「write_file 全面 deny」と「許可コマンドは repo-history のみ」で保つ
-    // （非対話では許可外のコマンドは承認できず自動拒否される）
-    "--mode", "accept-edits",
-    "--settings", JSON.stringify({
-      permissions: {
-        allow: [`command(${REPO_HISTORY})`],
-        deny: [
-          "write_file(*)",
-          ...hostSecrets().map((f) => `read_file(${f})`),
-          ...findSecrets(cwd).map((f) => `read_file(${f})`),
-        ],
-      },
-    }),
-    ...(s ? ["--conversation", s.id] : []),
-  ];
-  return new Promise((resolve, reject) => {
-    // 合言葉（TOKEN）は agy に渡さない（/proc/*/environ などから読まれないように）
-    const { TOKEN: _omit, ...agyEnv } = process.env;
-    const p = spawn("agy", args, { cwd, env: agyEnv, signal });
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; p.kill("SIGKILL"); }, TIMEOUT_MS);
-    let buf = "", err = "", ok = false, got = false, convId = "", lastText = -1, lastToolErr = -1, lastProg = "";
-    const onDelta = (t: string) => onEvent({ delta: t });
-    const handle = (line: string) => {
+// エージェントごとの差分（起動引数と出力イベントの読み取り）。共通の起動・タイムアウト・終了処理は askAgent にある
+type Cb = {
+  delta: (t: string) => void;       // 回答の断片
+  toolErr: () => void;              // ツールが拒否・失敗した
+  progress: (toolName: string) => void;  // ツール実行の開始
+  done: (sessionId: string) => void;     // 正常終了(会話IDを保存する)
+};
+type Agent = { bin: string; args: (prompt: string, cwd: string, sessionId?: string) => string[]; parse: (line: string, cb: Cb) => void };
+
+const VOICE_HINT = `\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。変更履歴・作者・いつ入ったかは ${REPO_HISTORY} だけをシェルで実行して調べて（log / show / diff / blame。例: ${REPO_HISTORY} log --max-count=10）。それ以外のシェルコマンドは使わず、ファイル読み取りツールで調べて）`;
+
+const AGENTS: Record<string, Agent> = {
+  agy: {
+    bin: "agy",
+    args: (prompt, cwd, sid) => [
+      "-p", prompt + VOICE_HINT,
+      "--output-format", "stream-json",
+      "--effort", EFFORT,  // 思考を短くして待ち時間を減らす
+      ...(MODEL ? ["--model", MODEL] : []),
+      // plan モードは許可ルールがあってもコマンドを実行しないため accept-edits を使う。
+      // 読み取り専用は「write_file 全面 deny」と「許可コマンドは repo-history のみ」で保つ
+      // （非対話では許可外のコマンドは承認できず自動拒否される）
+      "--mode", "accept-edits",
+      "--settings", JSON.stringify({
+        permissions: {
+          allow: [`command(${REPO_HISTORY})`],
+          deny: [
+            "write_file(*)",
+            ...hostSecrets().map((f) => `read_file(${f})`),
+            ...findSecrets(cwd).map((f) => `read_file(${f})`),
+          ],
+        },
+      }),
+      ...(sid ? ["--conversation", sid] : []),
+    ],
+    parse(line, cb) {
       let e: any;
       try { e = JSON.parse(line); } catch { return; }
       const d = e.step_update;
-      if (e.event === "step_update" && d?.step_type === "agent_response" && d.text_delta) { got = true; lastText = d.step_index; onDelta(d.text_delta); }
-      if (e.event === "step_update" && d?.step_type === "tool" && d.state === "ERROR") lastToolErr = d.step_index;
+      if (e.event === "step_update" && d?.step_type === "agent_response" && d.text_delta) cb.delta(d.text_delta);
+      if (e.event === "step_update" && d?.step_type === "tool" && d.state === "ERROR") cb.toolErr();
       // agy は思考とツール実行を終えてから回答をまとめて出すので、待っている間の状況をクライアントに伝える
-      if (e.event === "step_update" && d?.step_type === "tool" && d.state === "ACTIVE") {
-        const n = String(d.tool_name ?? "");
-        const msg = /read|view/.test(n) ? "ファイルを読んでいます" : /grep|find|list|search/.test(n) ? "探しています" : "調べています";
+      if (e.event === "step_update" && d?.step_type === "tool" && d.state === "ACTIVE") cb.progress(String(d.tool_name ?? ""));
+      if (e.event === "result" && e.result?.status === "SUCCESS") cb.done(e.result.conversation_id);
+    },
+  },
+  claude: {
+    bin: "claude",
+    args: (prompt, cwd, sid) => [
+      "-p", prompt,
+      "--append-system-prompt", VOICE_HINT.trim(),
+      "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+      "--effort", EFFORT,
+      ...(CLAUDE_MODEL ? ["--model", CLAUDE_MODEL] : []),
+      // 使える道具を読み取り系と Bash に絞り、Bash は repo-history だけ許可する。
+      // dontAsk は許可外の操作を確認せず自動拒否する（非対話で止まらないように）
+      "--tools", "Read,Grep,Glob,Bash",
+      "--permission-mode", "dontAsk",
+      "--allowedTools", "Read", "Grep", "Glob", `Bash(${REPO_HISTORY} *)`,
+      // Read(//絶対パス) の deny は Grep / Glob の結果にも効く
+      "--disallowedTools", ...[...hostSecrets(), path.join(os.homedir(), ".claude", ".credentials.json"), ...findSecrets(cwd)].map((f) => `Read(/${f})`),
+      // リポジトリ内の .claude/ 設定や MCP を読み込まない（信頼できない内容に従わないため）
+      "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands",
+      ...(sid ? ["--resume", sid] : []),
+    ],
+    parse(line, cb) {
+      let e: any;
+      try { e = JSON.parse(line); } catch { return; }
+      const ev = e.event;
+      if (e.type === "stream_event" && ev?.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) cb.delta(ev.delta.text);
+      if (e.type === "stream_event" && ev?.type === "content_block_start" && ev.content_block?.type === "tool_use") cb.progress(String(ev.content_block.name ?? ""));
+      if (e.type === "user" && Array.isArray(e.message?.content) && e.message.content.some((c: any) => c.type === "tool_result" && c.is_error)) cb.toolErr();
+      if (e.type === "result" && e.subtype === "success" && !e.is_error) cb.done(e.session_id);
+    },
+  },
+};
+
+function askAgent(agent: string, repo: string, prompt: string, onEvent: (o: object) => void, signal: AbortSignal): Promise<void> {
+  const ag = AGENTS[agent];
+  const key = `${agent}:${repo}`;  // 会話はエージェントごとに別（セッションIDの形式が違う）
+  const s = sessions.get(key);
+  const cwd = path.join(ROOT, repo);
+  const args = ag.args(prompt, cwd, s?.id);
+  return new Promise((resolve, reject) => {
+    // 合言葉（TOKEN）はエージェントに渡さない（/proc/*/environ などから読まれないように）
+    const { TOKEN: _omit, ...agentEnv } = process.env;
+    const p = spawn(ag.bin, args, { cwd, env: agentEnv, signal });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; p.kill("SIGKILL"); }, TIMEOUT_MS);
+    let buf = "", err = "", ok = false, got = false, convId = "", seq = 0, lastText = -1, lastToolErr = -1, lastProg = "";
+    const onDelta = (t: string) => onEvent({ delta: t });
+    const cb: Cb = {
+      delta: (t) => { got = true; lastText = ++seq; onDelta(t); },
+      toolErr: () => { lastToolErr = ++seq; },
+      progress: (n) => {
+        const msg = /read|view/i.test(n) ? "ファイルを読んでいます" : /grep|glob|find|list|search/i.test(n) ? "探しています" : "調べています";
         if (msg !== lastProg) { lastProg = msg; onEvent({ progress: msg }); }
-      }
-      if (e.event === "result" && e.result?.status === "SUCCESS") {
-        ok = true; convId = e.result.conversation_id;
-      }
+      },
+      done: (id) => { ok = true; convId = id; },
     };
+    const handle = (line: string) => ag.parse(line, cb);
     p.stdout.on("data", (c) => {
       buf += c;
       let i;
@@ -131,7 +185,7 @@ function askAgent(repo: string, prompt: string, onEvent: (o: object) => void, si
       if (code === 0 && ok && got) {
         // 「調べます」と前置きしただけで、ツールが拒否されて答えに至らなかった場合は、その旨を伝える
         if (lastToolErr > lastText) onDelta("ただし、許可されていない操作があり、調べきれませんでした。");
-        sessions.set(repo, { id: convId }); return resolve();
+        sessions.set(key, { id: convId }); return resolve();
       }
       // 成功扱いでも回答が空のことがある(権限が必要な操作が自動拒否された等)。理由を利用者向けに返す
       if (code === 0 && ok) return reject(new Error(/permission/.test(err) ? "その操作は許可されていないので、答えられません" : "回答が得られませんでした"));
@@ -170,16 +224,19 @@ https.createServer(
       if (!checkToken(ip, req.headers["x-token"])) return json(res, 401, { error: "unauthorized" });
 
       if (req.method === "GET" && req.url === "/repos") return json(res, 200, listRepos());
+      if (req.method === "GET" && req.url === "/agents") return json(res, 200, Object.keys(AGENTS));
 
       let body = "";
       for await (const c of req) { body += c; if (body.length > 10_000) return json(res, 413, {}); }
       let parsed: any;
       try { parsed = JSON.parse(body || "{}"); } catch { return json(res, 400, { error: "bad json" }); }
       const { repo, text } = parsed;
+      const agent = parsed.agent ?? "agy";  // 未指定は agy（旧クライアント互換）
       if (!listRepos().includes(repo)) return json(res, 400, { error: "bad repo" });
+      if (typeof agent !== "string" || !Object.hasOwn(AGENTS, agent)) return json(res, 400, { error: "bad agent" });
 
       if (req.method === "POST" && req.url === "/reset") {
-        sessions.delete(repo);
+        for (const a of Object.keys(AGENTS)) sessions.delete(`${a}:${repo}`);  // 新しい話題は全エージェント分を消す
         return json(res, 200, { ok: true });
       }
       if (req.method === "POST" && req.url === "/ask") {
@@ -189,11 +246,11 @@ https.createServer(
         if (busy) return json(res, 409, { error: "処理中です" });
         busy = true;
         res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
-        // クライアントが切断したら agy も止める(次の質問が「処理中」で詰まらないように)
+        // クライアントが切断したらエージェントも止める(次の質問が「処理中」で詰まらないように)
         const ac = new AbortController();
         res.on("close", () => { if (!res.writableEnded) ac.abort(); });
         try {
-          await askAgent(repo, String(text), (o) => res.write(JSON.stringify(o) + "\n"), ac.signal);
+          await askAgent(agent, repo, String(text), (o) => res.write(JSON.stringify(o) + "\n"), ac.signal);
           res.end(JSON.stringify({ done: true }) + "\n");
         } catch (e: any) {
           const known = ["その操作は許可されていないので、答えられません", "回答が得られませんでした", "時間がかかりすぎたので中断しました"];

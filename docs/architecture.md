@@ -32,5 +32,6 @@ flowchart LR
   TIMER --> REPOS
 ```
 
+- 起動するエージェントは UI で `agy` / `claude` から選ぶ（`/ask` の `agent`）。どちらも読み取りと `repo-history` だけを許可し、会話はエージェント×リポジトリごとに保持する。
 - agy はファイルを直接読めるが、git 履歴は読み取り専用ラッパー `repo-history` 経由でしか調べられない。
 - 全体は専用ユーザー `voicebot` で動き、LAN 内の ufw 許可範囲からのみ到達できる。

@@ -54,6 +54,19 @@ case "$(cat "${MODE}")" in
   slow)    sleep 30 & wait $! ; echo '${ok("conv-s")}' ;;
 esac
 `, { mode: 0o755 });
+// ダミー claude（stream-json）。agy と同じ MODE ファイルで挙動を切り替える
+const cdelta = (t: string) => line({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: t } } });
+const ctool = (name: string) => line({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "tool_use", name } } });
+const cresult = (id: string) => line({ type: "result", subtype: "success", is_error: false, session_id: id });
+fs.writeFileSync(path.join(BIN, "claude"), `#!/bin/bash
+printf 'CALL %s\\n' "$*" >> "${ARGS_LOG}"
+[ -n "\${TOKEN:-}" ] && echo "TOKEN_LEAKED" >> "${ARGS_LOG}"
+case "$(cat "${MODE}")" in
+  ok)     echo '${ctool("Read")}'; echo '${cdelta("こんにちは。")}'; echo '${cdelta("元気です。")}'; echo '${cresult("sess-1")}' ;;
+  denied) echo '${cdelta("調べます。")}'; echo '${line({ type: "user", message: { content: [{ type: "tool_result", is_error: true }] } })}'; echo '${cresult("sess-d")}' ;;
+  *)      echo "boom" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 });
 const setMode = (m: string) => fs.writeFileSync(MODE, m);
 const argsLog = () => (fs.existsSync(ARGS_LOG) ? fs.readFileSync(ARGS_LOG, "utf8") : "");
 
@@ -93,8 +106,8 @@ function req(port: number, method: string, url: string, opts: { token?: string; 
     r.end(opts.body);
   });
 }
-const ask = (port: number, repo = "alpha", text = "質問") =>
-  req(port, "POST", "/ask", { token: TOKEN, body: JSON.stringify({ repo, text }) });
+const ask = (port: number, repo = "alpha", text = "質問", agent?: string) =>
+  req(port, "POST", "/ask", { token: TOKEN, body: JSON.stringify({ repo, text, agent }) });
 
 // --- 認証・基本ルーティング ---
 test("GET / は合言葉なしで HTML を返し、キャッシュさせない", async () => {
@@ -278,4 +291,59 @@ test("agy が制限時間を超えたら『時間がかかりすぎたので中�
   assert.deepEqual((await ask(port)).events, [{ error: "時間がかかりすぎたので中断しました" }]);
   setMode("ok");
   assert.equal((await ask(port)).events.at(-1)?.done, true);
+});
+
+// --- エージェント切り替え ---
+test("/agents は選べるエージェント名を返す", async () => {
+  const port = await startServer();
+  assert.deepEqual(JSON.parse((await req(port, "GET", "/agents", { token: TOKEN })).body), ["agy", "claude"]);
+  assert.equal((await req(port, "GET", "/agents")).status, 401);
+});
+
+test("未知のエージェントは 400（プロトタイプ名も拒否）", async () => {
+  const port = await startServer();
+  for (const a of ["codex", "toString", "__proto__", 1]) assert.equal((await ask(port, "alpha", "x", a as string)).status, 400, String(a));
+});
+
+test("agent=claude で claude が呼ばれ、同じ形式でストリームが返る", async () => {
+  const port = await startServer();
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  const r = await ask(port, "alpha", "質問", "claude");
+  assert.deepEqual(r.events, [{ progress: "ファイルを読んでいます" }, { delta: "こんにちは。" }, { delta: "元気です。" }, { done: true }]);
+  const log = argsLog();
+  assert.match(log, /--permission-mode dontAsk/);
+  assert.ok(log.includes(`Bash(/usr/local/bin/repo-history *)`));
+  assert.ok(log.includes(`Read(/${path.join(REPOS, "alpha", ".env")})`));
+  assert.ok(log.includes(`Read(/${path.join(os.homedir(), ".claude", ".credentials.json")})`));
+  assert.match(log, /--tools Read,Grep,Glob,Bash/);
+  assert.doesNotMatch(log, /TOKEN_LEAKED/);
+});
+
+test("会話はエージェントごとに別で、claude は --resume で引き継ぎ、/reset で両方消える", async () => {
+  const port = await startServer();
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  await ask(port, "alpha", "q", "claude");
+  await ask(port, "alpha", "q", "agy");     // claude の会話は agy に渡らない
+  await ask(port, "alpha", "q", "claude");
+  await req(port, "POST", "/reset", { token: TOKEN, body: JSON.stringify({ repo: "alpha" }) });
+  await ask(port, "alpha", "q", "claude");
+  await ask(port, "alpha", "q", "agy");
+  const calls = argsLog().split("CALL ").filter(Boolean);
+  assert.equal(calls.length, 5);
+  assert.doesNotMatch(calls[0], /--resume/);
+  assert.doesNotMatch(calls[1], /--conversation/);
+  assert.match(calls[2], /--resume sess-1/);
+  assert.doesNotMatch(calls[3], /--resume/);
+  assert.doesNotMatch(calls[4], /--conversation/);
+});
+
+test("claude でツールが拒否されたら調べきれなかった旨を足し、失敗時は『失敗しました』", async () => {
+  const port = await startServer();
+  setMode("denied");
+  const r = await ask(port, "alpha", "q", "claude");
+  assert.match(r.events[1].delta, /調べきれませんでした/);
+  setMode("fail");
+  assert.deepEqual((await ask(port, "alpha", "q", "claude")).events, [{ error: "失敗しました" }]);
 });

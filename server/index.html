@@ -4,9 +4,10 @@
 <input id="tok" type="password" placeholder="合言葉">
 <button id="load">接続</button>
 <select id="repo"></select>
+<div id="agents" role="radiogroup" aria-label="AI の種類" style="display:flex;gap:0;margin:.5em 0"></div>
 <button id="reset">新しい話題</button>
 <button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-11-29.3 (秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
+<div id="ver" style="font-size:.8em;color:#888">version: 2026-12-01.1 (AIの切り替え(agy/claude)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
 <div id="log"></div>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,30 @@ $("load").onclick = async () => {
   if (!Array.isArray(list)) return log("エラー", "接続できません(合言葉の間違い、再起動中、またはロック中の可能性)");
   localStorage.setItem("tok", $("tok").value);   // 成功した合言葉だけ保存
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
+  await loadAgents();
+};
+// AI の種類(agy / claude)。質問ごとに選べて、会話はAIごとに別に続く。選択は端末に保存する
+let agent = localStorage.getItem("agent") || "";
+const loadAgents = async () => {
+  let names;
+  try { names = await api("/agents"); } catch { return; }
+  if (!Array.isArray(names) || !names.length) return;
+  if (!names.includes(agent)) agent = names[0];
+  $("agents").replaceChildren(...names.map((n) => {
+    const b = document.createElement("button");
+    b.textContent = n; b.dataset.agent = n; b.setAttribute("role", "radio");
+    b.style.cssText = "flex:1;padding:.8em 0;font-size:1.1em;border:2px solid #36c;margin:0;" + (n === names[0] ? "border-radius:.5em 0 0 .5em" : n === names.at(-1) ? "border-radius:0 .5em .5em 0;border-left:0" : "border-left:0");
+    b.onclick = () => { agent = n; localStorage.setItem("agent", n); paintAgents(); log("システム", `AI を ${n} に切り替えました`); };
+    return b;
+  }));
+  paintAgents();
+};
+const paintAgents = () => {
+  for (const b of $("agents").children) {
+    const on = b.dataset.agent === agent;
+    b.setAttribute("aria-checked", on);
+    b.style.background = on ? "#36c" : "#fff"; b.style.color = on ? "#fff" : "#36c"; b.style.fontWeight = on ? "bold" : "normal";
+  }
 };
 // 保存済みの合言葉があれば自動で接続
 const saved = localStorage.getItem("tok");
@@ -168,11 +193,12 @@ if (rec) {
       if (!acked && !full) { acked = true; speak("調べています。"); }
     };
     ctl = new AbortController();
+    const my_agent = agent;   // 回答中に切り替えても、この質問は開始時のAIで扱う
     try {
       const res = await fetch("/ask", {
         method: "POST", signal: ctl.signal,
         headers: { "Content-Type": "application/json", "x-token": $("tok").value },
-        body: JSON.stringify({ repo: $("repo").value, text }) });
+        body: JSON.stringify({ repo: $("repo").value, text, agent: my_agent }) });
       if (!res.body || !(res.headers.get("content-type") || "").includes("ndjson")) {
         const r = await res.json().catch(() => ({}));
         throw new Error(res.status === 401 ? "合言葉が違うか、ロックされています" : r.error || "通信に失敗しました");
@@ -198,7 +224,7 @@ if (rec) {
       if (!ended && alive()) pushError("応答が途中で終わりました");
       speak(rest); rest = "";
       stopBeep();
-      if (alive() && full.trim()) log("AI", full.trim());
+      if (alive() && full.trim()) log(`AI(${my_agent})`, full.trim());
       finished = true; finish();
     } catch (err) {
       stopBeep();
