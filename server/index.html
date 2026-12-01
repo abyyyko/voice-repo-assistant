@@ -48,6 +48,11 @@
   .sep { text-align: center; color: var(--sub); font-size: .85em; margin: 6px 0; display: flex; align-items: center; gap: 8px }
   .sep::before, .sep::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
   footer { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg) }
+  #undo { position: fixed; left: 12px; right: 12px; bottom: calc(150px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 8px;
+    background: var(--ink); color: #fff; border-radius: 12px; padding: 6px 6px 6px 14px }
+  #undo[hidden] { display: none }
+  #undo span { flex: 1 }
+  #undo button { background: none; color: #fff; border-color: #fff }
   #btn { width: 100%; height: clamp(88px, 16vh, 130px); border: 0; border-radius: 20px; background: var(--accent); color: #fff; font-size: 1.5em; font-weight: 600 }
   #btn[data-st=listen] { background: var(--danger) }
   #btn[data-st=think] { background: var(--sub) }
@@ -67,12 +72,13 @@
     </div>
     <p id="privacy" role="note">⚠ 音声認識はブラウザの機能で、話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。</p>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.4 (音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.5 (「新しい話題」を5秒間取り消せる・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
 </header>
 <div id="log"></div>
+<div id="undo" role="status" hidden><span>会話をリセットしました</span><button id="undo-btn">元に戻す</button></div>
 <footer><button id="btn">🎤 会話を始める</button></footer>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -179,9 +185,35 @@ $("vs").textContent = ($("ver").textContent.match(/version: (\S+)/) || [])[1] ||
 const saved = localStorage.getItem("tok");
 if (!saved) setSettings(true);   // 初回は合言葉の入力欄を出す
 if (saved) { $("tok").value = saved; $("load").click(); }
-$("reset").onclick = () => { const repo = curRepo(); api("/reset", { repo })
-  .then((r) => r.ok ? logSep(`${repo} の会話をリセットしました（agy・claude の両方）`) : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
-  .catch(() => log("エラー", "サーバーに届きません")); };
+// 「新しい話題にする」は誤タップに備え、数秒間は取り消せる。区切り線は先に出し、サーバーのリセットは猶予後に行う
+const UNDO_MS = 5000;
+let pendingReset = null;   // { repo, sep, timer }
+const commitReset = async () => {
+  const p = pendingReset; if (!p) return true;
+  pendingReset = null; clearTimeout(p.timer); $("undo").hidden = true;
+  try {
+    const r = await api("/reset", { repo: p.repo });
+    if (r.ok) return true;
+  } catch {}
+  entries = entries.filter((e) => e !== p.sep); save(); render();   // 失敗したら区切り線も消す（実際は続きのまま）
+  log("エラー", "リセットできません(合言葉やリポジトリを確認してください)");
+  return false;
+};
+$("reset").onclick = async () => {
+  await commitReset();   // 前のリセットが猶予中なら先に確定する
+  const repo = curRepo();
+  const sep = { repo, sep: true, s: `${repo} の会話をリセットしました（agy・claude の両方）` };
+  push(sep);
+  pendingReset = { repo, sep, timer: setTimeout(commitReset, UNDO_MS) };
+  $("undo").hidden = false;
+};
+$("undo-btn").onclick = () => {
+  const p = pendingReset; if (!p) return;
+  pendingReset = null; clearTimeout(p.timer); $("undo").hidden = true;
+  entries = entries.filter((e) => e !== p.sep); save(); render();
+};
+// 猶予中にリポジトリを変える・質問する前には確定する（取り消し対象を取り違えないように）
+$("repo").addEventListener("change", commitReset);
 
 // 画面が暗くなって読み上げが止まるのを防ぐ (Screen Wake Lock。https/localhost のみ)
 let lock = null, wantLock = false;
@@ -276,6 +308,7 @@ if (rec) {
     const my_agent = agent, my_repo = curRepo();   // 質問は開始時のAI・リポジトリで扱い、履歴もそこに残す
     const log = (who, s) => globalLog(who, s, my_agent, my_repo);
     setBusy(true); rec.stop();   // 回答中はマイクを閉じる
+    await commitReset();   // 猶予中のリセットは質問より先に確定する（busy にした後なので二重送信しない）
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     resetIdle();
     log("あなた", text); label("考え中…"); startBeep();
