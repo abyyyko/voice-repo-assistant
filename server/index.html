@@ -67,7 +67,7 @@
     </div>
     <p id="privacy" role="note">⚠ 音声認識はブラウザの機能で、話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。</p>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.4 (音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.5 (会話中にAIを切り替えたら音声で知らせる・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
@@ -157,7 +157,7 @@ const loadAgents = async () => {
   $("agents").replaceChildren(...names.map((n) => {
     const b = document.createElement("button");
     b.textContent = n; b.dataset.agent = n; b.setAttribute("role", "radio");
-    b.onclick = () => { if (busy || agent === n) return; agent = n; localStorage.setItem("agent", n); paintAgents(); render(); };
+    b.onclick = () => { if (busy || agent === n) return; agent = n; localStorage.setItem("agent", n); paintAgents(); render(); announce(`${n} に切り替えました`); };
     return b;
   }));
   paintAgents(); render();
@@ -170,6 +170,23 @@ const paintAgents = () => {
     b.setAttribute("aria-checked", on); b.disabled = busy;
   }
   $("repo").disabled = busy; $("reset").disabled = busy;
+};
+// 会話中に AI を切り替えたら、画面を見なくても分かるよう声で知らせる。
+// 読み上げをマイクが拾わないよう、認識を止めて読み終えてから聞き直す（その間は busy 扱い）
+const announce = (t) => {
+  if (!talking || busy) return;
+  const my = gen;
+  let over = false;
+  const end = () => {
+    if (over) return; over = true; clearTimeout(wd);
+    if (!talking || my !== gen) return;   // 途中で会話が終了/再開されていたら何もしない
+    setBusy(false); resetIdle(); listen();
+  };
+  const wd = setTimeout(end, 5000);   // onend が来ない端末でも先へ進む
+  rec.abort(); setBusy(true);
+  const u = new SpeechSynthesisUtterance(t); u.lang = "ja-JP";
+  u.onend = u.onerror = end;
+  speechSynthesis.speak(u);
 };
 const setBusy = (v) => { busy = v; paintAgents(); render(); };
 // 保存済みの合言葉があれば自動で接続
