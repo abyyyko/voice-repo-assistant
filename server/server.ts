@@ -21,6 +21,36 @@ const REPO_HISTORY = "/usr/local/bin/repo-history";  // 履歴調査専用ラッ
 const AGY_MODEL = process.env.AGY_MODEL;  // agy 用。例: gemini-4-neon-low (未指定なら agy の既定)
 const CLAUDE_MODEL = process.env.CLAUDE_MODEL;  // claude 用。例: sonnet (未指定なら claude の既定)
 
+// サーバー側の音声認識（whisper.cpp の whisper-cli）。WHISPER_MODEL（ggml モデルのパス）を指定すると有効になる。
+// 音声は LAN 内のこのサーバーだけで処理し、外部へ送らない（ブラウザの音声認識はクラウドへ送られ得るため）
+const WHISPER_BIN = process.env.WHISPER_BIN ?? "whisper-cli";
+const WHISPER_MODEL = process.env.WHISPER_MODEL;
+const WHISPER_LANG = process.env.WHISPER_LANG ?? "ja";
+const WHISPER_TIMEOUT_MS = Number(process.env.WHISPER_TIMEOUT_MS ?? 60_000);
+const AUDIO_MAX = 5_000_000;  // 16kHz 16bit モノラルで約 2.5 分
+let transcribing = false;
+
+// 16bit PCM の WAV（RIFF/WAVE ヘッダ）だけを受け付ける。whisper-cli に任意のファイルを渡さないため
+const isWav = (b: Buffer) => b.length > 44 && b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WAVE";
+
+function transcribe(wav: Buffer): Promise<string> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voicebot-stt-"));
+  const file = path.join(dir, "in.wav");
+  fs.writeFileSync(file, wav, { mode: 0o600 });
+  return new Promise((resolve, reject) => {
+    // 合言葉は渡さない。-nt: タイムスタンプなし / -np: 進捗などの余計な出力なし
+    const { TOKEN: _omit, ...env } = process.env;
+    const p = spawn(WHISPER_BIN, ["-m", WHISPER_MODEL!, "-f", file, "-l", WHISPER_LANG, "-nt", "-np"], { env });
+    let out = "";
+    const timer = setTimeout(() => p.kill("SIGKILL"), WHISPER_TIMEOUT_MS);
+    const cleanup = () => { clearTimeout(timer); fs.rmSync(dir, { recursive: true, force: true }); };
+    p.stdout.on("data", (c) => (out += c));
+    p.stderr.resume();
+    p.on("error", (e) => { cleanup(); reject(e); });
+    p.on("close", (code) => { cleanup(); code === 0 ? resolve(out.replace(/\[[^\]]*\]/g, "").replace(/\s+/g, " ").trim()) : reject(new Error("whisper failed")); });
+  });
+}
+
 const sessions = new Map<string, { id: string }>();
 let busy = false, today = "", count = 0;
 const fails = new Map<string, { n: number; until: number }>();
@@ -225,6 +255,20 @@ https.createServer(
 
       if (req.method === "GET" && req.url === "/repos") return json(res, 200, listRepos());
       if (req.method === "GET" && req.url === "/agents") return json(res, 200, Object.keys(AGENTS));
+
+      if (req.method === "GET" && req.url === "/config") return json(res, 200, { whisper: !!WHISPER_MODEL });
+      if (req.method === "POST" && req.url === "/transcribe") {
+        if (!WHISPER_MODEL) return json(res, 501, { error: "サーバー側の音声認識は設定されていません" });
+        const chunks: Buffer[] = []; let size = 0;
+        for await (const c of req) { size += c.length; if (size > AUDIO_MAX) return json(res, 413, { error: "音声が長すぎます" }); chunks.push(c); }
+        const wav = Buffer.concat(chunks);
+        if (!isWav(wav)) return json(res, 400, { error: "WAV 形式の音声を送ってください" });
+        if (transcribing) return json(res, 409, { error: "文字起こし中です" });
+        transcribing = true;
+        try { return json(res, 200, { text: await transcribe(wav) }); }
+        catch { return json(res, 500, { error: "文字起こしに失敗しました" }); }
+        finally { transcribing = false; }
+      }
 
       let body = "";
       for await (const c of req) { body += c; if (body.length > 10_000) return json(res, 413, {}); }

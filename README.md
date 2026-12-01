@@ -15,12 +15,14 @@
 | `server/server.ts` | HTTPS サーバー。agy を起動し、回答を文単位でストリーミングする |
 | `server/index.html` | スマホ用の画面。音声認識・読み上げ・`version:` 表示を含む |
 | `server/repo-history` | agy に許可する読み取り専用の git 履歴ラッパー（root 所有で配置） |
+| `server/stt.browser.test.ts` | サーバー音声認識（VAD → /transcribe → 質問）を headless Chrome の偽マイクで通しで確認するテスト |
 | `server/repo-history.test.sh` | `repo-history` の単体テスト |
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
 | `TASKS.md` | 旧タスク管理表の完了履歴（現在のタスクは GitHub Issues） |
 | `CONTRIBUTING.md` | 開発への参加方法（ブランチ・コミット・PR） |
 | `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期） |
 | `setup.sh` / `deploy.sh` / `serve-ca.sh` | 初期構築・更新反映・証明書配布 |
+| `setup-whisper.sh` | サーバー側の音声認識（whisper.cpp）の導入。音声を LAN の外へ出さないために使う |
 
 ## セキュリティ方針
 
@@ -32,7 +34,7 @@
 
 ### 脅威モデルと制限事項
 
-- **⚠ 音声認識はブラウザ任せで、音声が LAN の外へ出る可能性があります**（[#12](https://github.com/abyyyko/voice-repo-assistant/issues/12)）。文字起こしにブラウザの Web Speech API を使っており、Chrome などは録音音声をベンダーのクラウド音声認識サーバーへ送信します。サーバー側が LAN 内で閉じていても、発話内容（質問に含めた非公開コードの話など）は外部に送られ得ます。機密性の高い内容は話さないでください。恒久対応（端末内認識の強制、またはサーバー側ローカル認識）は #12 で検討中です。
+- **⚠ 既定のブラウザ音声認識は、音声が LAN の外へ出る可能性があります**（[#12](https://github.com/abyyyko/voice-repo-assistant/issues/12)）。ブラウザの Web Speech API を使うと、Chrome などは録音音声をベンダーのクラウド音声認識サーバーへ送信します。発話内容（質問に含めた非公開コードの話など）が外部に送られ得るため、機密性の高い内容は話さないでください。**対策として、サーバー側のローカル音声認識（whisper.cpp）を用意しています**。`./setup-whisper.sh` で導入すると、画面の ⚙「音声認識の方式」で「このサーバー（LAN内）」を選べ（導入済みなら既定）、音声は LAN 内のサーバーだけで文字起こしされます。方式は画面に常に表示されます。
 - **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。
 - **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可しています。さらに systemd でリポジトリを読み取り専用・`~/.ssh` を不可視にし、合言葉は agy へ渡さず、agy の認証情報と TLS 秘密鍵の読み取りも拒否していますが、完全な防御ではありません。
 - **GitHub の deploy key は必ず読み取り専用で登録**してください（「Allow write access」を付けない）。鍵はリポジトリごとに別で、`/home/voicebot/.ssh/` に置かれます（パスフレーズなし・権限 600）。侵害されても、その1リポジトリの読み取りしかできません。クローンは `no_push` でも二重に push を禁止しています。
@@ -69,6 +71,8 @@ REPOS="you/a you/b" ./setup.sh
 | `LAN_IP` | （必須） | 待ち受けるサーバーの LAN アドレス（未設定だと起動しない）。`setup.sh` が書き込む |
 | `PORT` | `8443` | 待ち受けポート |
 | `REPOS_DIR` | `/home/voicebot/repos` | 参照するリポジトリの置き場 |
+| `WHISPER_MODEL` | （未設定） | whisper.cpp の ggml モデルのパス。設定するとサーバー側の音声認識（`POST /transcribe`）が有効になる。`setup-whisper.sh` が書き込む |
+| `WHISPER_BIN` / `WHISPER_LANG` | `whisper-cli` / `ja` | 実行ファイルと認識言語 |
 | `EFFORT` | `low` | agy / claude の思考量 |
 | `AGY_MODEL` | agy の既定 | agy が使うモデル |
 | `CLAUDE_MODEL` | claude の既定 | claude が使うモデル（例: `sonnet`） |
@@ -81,6 +85,7 @@ REPOS="you/a you/b" ./setup.sh
 ./serve-ca.sh          # 証明書を別のスマホへ配るとき
 bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
+node --test server/stt.browser.test.ts  # サーバー音声認識の通しテスト（headless Chrome・偽マイク）
 ```
 
 - 利用者に見える挙動や `server/` を変えたら、`server/index.html` の `version:` 表示も更新します。スマホで反映確認に使います。

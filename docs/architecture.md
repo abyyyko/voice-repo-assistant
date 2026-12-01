@@ -5,12 +5,12 @@
 ```mermaid
 flowchart LR
   subgraph phone["スマホのブラウザ (server/index.html)"]
-    SR["音声認識<br/>SpeechRecognition"]
+    SR["音声認識<br/>ブラウザ(クラウド送信の恐れ) または<br/>録音→サーバー(Whisper・LAN内)"]
     TTS["読み上げ<br/>speechSynthesis"]
   end
 
   subgraph srv["server.ts (Node / HTTPS :8443 / systemd 常駐)"]
-    EP["GET / ・ GET /repos<br/>POST /reset ・ POST /ask"]
+    EP["GET / ・ GET /repos<br/>POST /reset ・ POST /ask<br/>POST /transcribe (WAV → whisper-cli)"]
     GUARD["/ask のガード<br/>合言葉(5回失敗で15分ロック)<br/>同時実行1件 ・ 1日200回<br/>120秒タイムアウト ・ 切断で agy 停止"]
     SES[("sessions: repo → 会話ID")]
     EP --> GUARD

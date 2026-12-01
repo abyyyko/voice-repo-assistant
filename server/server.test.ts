@@ -67,6 +67,18 @@ case "$(cat "${MODE}")" in
   *)      echo "boom" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
+// ダミー whisper-cli。引数を記録し、MODE が blank なら無音扱い、fail なら失敗、それ以外は固定の文字起こしを返す
+fs.writeFileSync(path.join(BIN, "whisper-cli"), `#!/bin/bash
+printf 'WHISPER %s\\n' "$*" >> "${ARGS_LOG}"
+[ -n "\${TOKEN:-}" ] && echo "TOKEN_LEAKED" >> "${ARGS_LOG}"
+case "$(cat "${MODE}")" in
+  blank) echo " [BLANK_AUDIO]" ;;
+  fail)  echo boom >&2; exit 1 ;;
+  *)     echo " [_BEG_] こんにちは  世界" ;;
+esac
+`, { mode: 0o755 });
+// 最小の WAV（RIFF/WAVE ヘッダ + 無音の PCM）
+const wavOf = (n = 3200) => Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(24), Buffer.alloc(n)]);
 const setMode = (m: string) => fs.writeFileSync(MODE, m);
 const argsLog = () => (fs.existsSync(ARGS_LOG) ? fs.readFileSync(ARGS_LOG, "utf8") : "");
 
@@ -91,7 +103,7 @@ after(() => { for (const p of procs) p.kill("SIGKILL"); fs.rmSync(T, { recursive
 
 // --- HTTP ヘルパー ---
 type R = { status: number; body: string; events: any[]; headers: Record<string, any> };
-function req(port: number, method: string, url: string, opts: { token?: string; body?: string } = {}): Promise<R> {
+function req(port: number, method: string, url: string, opts: { token?: string; body?: string | Buffer } = {}): Promise<R> {
   return new Promise((resolve, reject) => {
     const r = https.request({ host: "127.0.0.1", port, method, path: url, rejectUnauthorized: false,
       headers: opts.token ? { "x-token": opts.token } : {} }, (res) => {
@@ -346,4 +358,38 @@ test("claude でツールが拒否されたら調べきれなかった旨を足�
   assert.match(r.events[1].delta, /調べきれませんでした/);
   setMode("fail");
   assert.deepEqual((await ask(port, "alpha", "q", "claude")).events, [{ error: "失敗しました" }]);
+});
+
+test("/config は whisper の有無を返し、未設定なら /transcribe は 501", async () => {
+  const port = await startServer();
+  assert.deepEqual(JSON.parse((await req(port, "GET", "/config", { token: TOKEN })).body), { whisper: false });
+  assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).status, 501);
+  const port2 = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
+  assert.deepEqual(JSON.parse((await req(port2, "GET", "/config", { token: TOKEN })).body), { whisper: true });
+});
+
+test("/transcribe は合言葉が必要で、WAV だけを受け付け、whisper の結果を整えて返す", async () => {
+  const port = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  assert.equal((await req(port, "POST", "/transcribe", { body: wavOf() })).status, 401);
+  assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: Buffer.from("not a wav file at all, just text".repeat(5)) })).status, 400);
+  const r = await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.body), { text: "こんにちは 世界" });   // [_BEG_] を除き空白を詰める
+  const log = argsLog();
+  assert.match(log, /WHISPER -m \/tmp\/dummy-model\.bin -f \S+in\.wav -l ja -nt -np/);
+  assert.doesNotMatch(log, /TOKEN_LEAKED/);
+  const wavPath = log.match(/-f (\S+)/)![1];
+  assert.equal(fs.existsSync(wavPath), false, "一時ファイルは処理後に消える");
+});
+
+test("/transcribe: 無音は空文字、失敗は 500、大きすぎる音声は 413", async () => {
+  const port = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
+  setMode("blank");
+  assert.deepEqual(JSON.parse((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).body), { text: "" });
+  setMode("fail");
+  assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).status, 500);
+  const big = await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf(5_100_000) }).catch(() => ({ status: 413 }));
+  assert.equal(big.status, 413);
 });
