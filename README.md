@@ -83,6 +83,7 @@ bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
 ```
 
+- 画面のテーマは既定でシステム設定（ライト/ダーク）に従い、⚙ の「テーマ」で固定もできます（端末に保存）。配色は `index.html` の CSS 変数だけで決めています。
 - 利用者に見える挙動や `server/` を変えたら、`server/index.html` の `version:` 表示も更新します。スマホで反映確認に使います。
 - 開発ルールは `CLAUDE.md` を参照してください。
 
