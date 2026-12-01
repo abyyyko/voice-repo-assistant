@@ -1,25 +1,77 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<title>voicebot</title>
 <style>
-  #lm label { display: inline-block; padding: .5em .6em .5em 0; font-size: 1.05em }
-  #lm input { width: 1.3em; height: 1.3em; vertical-align: middle; margin-right: .3em }
-  button:disabled { opacity: .5 }
+  /* 配色はこの変数だけで決める: テーマ色(--accent)1色 + 中立色(青みの灰) + 警告色(--danger)1色。
+     新しい色を足さず、濃淡は color-mix で作る */
+  :root {
+    --accent:#2f5bd3; --danger:#c4281c;
+    --ink:#1b2430; --sub:#5b6675; --bg:#f1f4f9; --card:#fff; --line:#b9c4d0;
+    --accent-soft: color-mix(in srgb, var(--accent) 12%, white);
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, white);
+  }
+  * { box-sizing: border-box }
+  html, body { height: 100% }
+  body { margin: 0; display: flex; flex-direction: column; height: 100dvh; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 system-ui, "Hiragino Sans", "Noto Sans JP", sans-serif }
+  button, select, input { font: inherit; color: inherit }
+  button { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 0 14px }
+  button:disabled, select:disabled { opacity: .45 }
+  header { padding: 10px 12px 0; display: flex; flex-direction: column; gap: 8px }
+  .bar { display: flex; align-items: center; gap: 8px }
+  .bar strong { font-size: 1.05em }
+  #repo { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 0 10px }
+  #vs { font-size: .8em; color: var(--sub) }
+  #gear { width: 44px; padding: 0; font-size: 1.2em }
+  #settings { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px }
+  #settings[hidden] { display: none }
+  .row { display: flex; gap: 8px }
+  #tok { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px }
+  #lm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
+  #lm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
+  #reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, white) }
+  #ver { font-size: .8em; color: var(--sub); line-height: 1.5 }
+  #ver summary { min-height: 32px; display: flex; align-items: center }
+  #agents { display: flex; gap: 8px }
+  #agents button { flex: 1; min-height: 48px; border: 2px solid var(--accent); background: var(--card); color: var(--accent); font-weight: 600; font-size: 1.05em }
+  #agents button[aria-checked=true] { background: var(--accent); color: #fff }
+  #agent-note { font-size: .88em; color: var(--sub); min-height: 1.4em }
+  #log { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px }
+  .msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; word-break: break-word }
+  .msg.me { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px }
+  .msg.ai { align-self: flex-start; background: var(--card); border-left: 5px solid var(--accent); border-bottom-left-radius: 4px }
+  .msg.ai b { display: block; font-size: .78em; color: var(--accent) }
+  .msg.err { align-self: center; max-width: 100%; background: var(--danger-soft); color: var(--danger); font-size: .9em }
+  .msg.sys { align-self: center; max-width: 100%; background: none; color: var(--sub); font-size: .88em; padding: 2px }
+  .sep { text-align: center; color: var(--sub); font-size: .85em; margin: 6px 0; display: flex; align-items: center; gap: 8px }
+  .sep::before, .sep::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
+  footer { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg) }
+  #btn { width: 100%; height: clamp(88px, 16vh, 130px); border: 0; border-radius: 20px; background: var(--accent); color: #fff; font-size: 1.5em; font-weight: 600 }
+  #btn[data-st=listen] { background: var(--danger) }
+  #btn[data-st=think] { background: var(--sub) }
 </style>
-<input id="tok" type="password" placeholder="合言葉">
-<button id="load">接続</button>
-<select id="repo"></select>
-<div id="agents" role="radiogroup" aria-label="AI の種類" style="display:flex;gap:0;margin:.5em 0"></div>
-<div id="lm" style="margin:.3em 0">履歴の表示:
-  <label><input type="radio" name="lm" value="split"> AIごとに分ける</label>
-  <label><input type="radio" name="lm" value="merged"> まとめて区切り線</label>
-</div>
-<div id="agent-note" style="font-size:.9em;color:#36c"></div>
-<div style="font-size:.8em;color:#888">※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</div>
-<button id="reset">新しい話題</button>
-<button id="btn" style="font-size:2em;width:100%;height:35vh">🎤 話す</button>
-<div id="ver" style="font-size:.8em;color:#888">version: 2026-12-02.1 (履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)</div>
+<header>
+  <div class="bar">
+    <strong>voicebot</strong>
+    <select id="repo" aria-label="リポジトリ"></select>
+    <span id="vs"></span>
+    <button id="gear" aria-label="設定" aria-expanded="false">⚙</button>
+  </div>
+  <div id="settings" hidden>
+    <div class="row"><input id="tok" type="password" placeholder="合言葉" autocomplete="off"><button id="load">接続</button></div>
+    <div id="lm" role="radiogroup" aria-label="履歴の表示">
+      <label><input type="radio" name="lm" value="split">AIごとに分ける</label>
+      <label><input type="radio" name="lm" value="merged">まとめて区切り線</label>
+    </div>
+    <button id="reset">新しい話題にする</button>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.3 (配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+  </div>
+  <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
+  <div id="agent-note"></div>
+</header>
 <div id="log"></div>
+<footer><button id="btn">🎤 会話を始める</button></footer>
 <script>
 const $ = (id) => document.getElementById(id);
 const api = (url, body) => fetch(url, {
@@ -53,16 +105,23 @@ const render = () => {
       last = e.agent;
     }
     if (e.who === "AI" && e.agent) has.add(e.agent);
-    const p = document.createElement("p");
-    p.textContent = `${e.who === "AI" ? `AI(${e.agent})` : e.who}: ${e.s}`;
-    nodes.push(p);
+    nodes.push(bubble(e));
   }
   $("log").replaceChildren(...nodes.reverse());
   const state = hasAll.has(agent) ? "続きの会話" : "まだ会話なし";
   $("agent-note").textContent = busy ? "回答中は切り替えられません"
     : repo && agent ? (logMode === "split" ? `${repo} / ${agent}（${state}）を表示中` : `${repo} / ${agent} に質問します（${state}。AIごとに会話は別です）`) : "";
 };
-const line = (t) => { const d = document.createElement("div"); d.textContent = `── ${t} ──`; d.style.cssText = "text-align:center;color:#888;font-size:.85em;margin:.6em 0"; return d; };
+const line = (t) => { const d = document.createElement("div"); d.className = "sep"; d.textContent = t; return d; };
+const bubble = (e) => {
+  const d = document.createElement("div");
+  d.className = "msg " + (e.who === "あなた" ? "me" : e.who === "AI" ? "ai" : e.who === "エラー" ? "err" : "sys");
+  if (e.who === "AI") {
+    const b = document.createElement("b"); b.textContent = e.agent; d.append(b);
+  }
+  d.append(document.createTextNode(e.s));
+  return d;
+};
 const save = () => { try { localStorage.setItem("hist", JSON.stringify(entries.filter((e) => e.repo).slice(-HIST_MAX))); } catch {} };
 const push = (e) => { entries.push(e); if (entries.length > HIST_MAX * 2) entries = entries.slice(-HIST_MAX); save(); render(); };
 const globalLog = (who, s, ag, repo) => push({ repo, agent: ag, who, s });
@@ -77,8 +136,9 @@ $("repo").onchange = render;
 $("load").onclick = async () => {
   let list;
   try { list = await api("/repos"); } catch { return log("エラー", "サーバーに届きません"); }
-  if (!Array.isArray(list)) return log("エラー", "接続できません(合言葉の間違い、再起動中、またはロック中の可能性)");
+  if (!Array.isArray(list)) { setSettings(true); return log("エラー", "接続できません(合言葉の間違い、再起動中、またはロック中の可能性)"); }
   localStorage.setItem("tok", $("tok").value);   // 成功した合言葉だけ保存
+  setSettings(false);
   const keep = curRepo();
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
   if (list.includes(keep)) $("repo").value = keep;
@@ -95,7 +155,6 @@ const loadAgents = async () => {
   $("agents").replaceChildren(...names.map((n) => {
     const b = document.createElement("button");
     b.textContent = n; b.dataset.agent = n; b.setAttribute("role", "radio");
-    b.style.cssText = "flex:1;padding:.8em 0;font-size:1.1em;border:2px solid #36c;margin:0;" + (n === names[0] ? "border-radius:.5em 0 0 .5em" : n === names.at(-1) ? "border-radius:0 .5em .5em 0;border-left:0" : "border-left:0");
     b.onclick = () => { if (busy || agent === n) return; agent = n; localStorage.setItem("agent", n); paintAgents(); render(); };
     return b;
   }));
@@ -107,14 +166,16 @@ const paintAgents = () => {
   for (const b of $("agents").children) {
     const on = b.dataset.agent === agent;
     b.setAttribute("aria-checked", on); b.disabled = busy;
-    b.style.background = on ? "#36c" : "#fff"; b.style.color = on ? "#fff" : "#36c"; b.style.fontWeight = on ? "bold" : "normal";
-    b.style.opacity = busy ? .5 : 1;
   }
   $("repo").disabled = busy; $("reset").disabled = busy;
 };
 const setBusy = (v) => { busy = v; paintAgents(); render(); };
 // 保存済みの合言葉があれば自動で接続
+const setSettings = (open) => { $("settings").hidden = !open; $("gear").setAttribute("aria-expanded", open); };
+$("gear").onclick = () => setSettings($("settings").hidden);
+$("vs").textContent = ($("ver").textContent.match(/version: (\S+)/) || [])[1] || "";
 const saved = localStorage.getItem("tok");
+if (!saved) setSettings(true);   // 初回は合言葉の入力欄を出す
 if (saved) { $("tok").value = saved; $("load").click(); }
 $("reset").onclick = () => { const repo = curRepo(); api("/reset", { repo })
   .then((r) => r.ok ? logSep(`${repo} の会話をリセットしました（agy・claude の両方）`) : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
@@ -142,7 +203,10 @@ const rec = SR ? new SR() : null;
 if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
 // 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
 let talking = false;
-const label = (t) => { $("btn").textContent = t; };
+const label = (t) => {
+  $("btn").textContent = t;
+  $("btn").dataset.st = t.includes("聞いて") ? "listen" : t.includes("話して") ? "speak" : t.includes("会話を始める") ? "idle" : "think";
+};
 const listen = () => {
   if (!talking || busy) return;
   try { rec.start(); label("聞いてます…(タップで終了)"); } catch {}
