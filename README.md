@@ -25,7 +25,7 @@
 ## セキュリティ方針
 
 - 専用ユーザー `voicebot` で動かし、`/home/voicebot` は `700`。
-- クローンは push 禁止（`no_push`）、GitHub へはリポジトリごとの読み取り専用 deploy key（SSH）で接続する（トークンは使わない）。
+- クローンは push 禁止（`no_push`）、公開リポジトリは HTTPS（鍵なし）、非公開リポジトリはリポジトリごとの読み取り専用 deploy key（SSH）で接続する（トークンは使わない）。
 - `.env` や `secrets/` は agy にも `repo-history` にも見せない。
 - ファイアウォール（ufw）は LAN の範囲だけに 8443 を開ける。
 - アクセスには合言葉（`/etc/voicebot.env` の `TOKEN`）が必要。
@@ -35,7 +35,7 @@
 - **⚠ 音声認識はブラウザ任せで、音声が LAN の外へ出る可能性があります**（[#12](https://github.com/abyyyko/voice-repo-assistant/issues/12)）。文字起こしにブラウザの Web Speech API を使っており、Chrome などは録音音声をベンダーのクラウド音声認識サーバーへ送信します。サーバー側が LAN 内で閉じていても、発話内容（質問に含めた非公開コードの話など）は外部に送られ得ます。機密性の高い内容は話さないでください。恒久対応（端末内認識の強制、またはサーバー側ローカル認識）は #12 で検討中です。
 - **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。
 - **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可しています。さらに systemd でリポジトリを読み取り専用・`~/.ssh` を不可視にし、合言葉は agy へ渡さず、agy の認証情報と TLS 秘密鍵の読み取りも拒否していますが、完全な防御ではありません。
-- **GitHub の deploy key は必ず読み取り専用で登録**してください（「Allow write access」を付けない）。鍵はリポジトリごとに別で、`/home/voicebot/.ssh/` に置かれます（パスフレーズなし・権限 600）。侵害されても、その1リポジトリの読み取りしかできません。クローンは `no_push` でも二重に push を禁止しています。
+- **非公開リポジトリの deploy key は必ず読み取り専用で登録**してください（「Allow write access」を付けない）。鍵はリポジトリごとに別で、`/home/voicebot/.ssh/` に置かれます（パスフレーズなし・権限 600）。侵害されても、その1リポジトリの読み取りしかできません。クローンは `no_push` でも二重に push を禁止しています。
 - agy と `repo-history` から隠す機密ファイルは、`.env*`、`secrets/` 配下、`*.pem` `*.key` `*.p12` `*.pfx`、秘密鍵（`id_rsa` `id_dsa` `id_ecdsa` `id_ed25519`）、`.npmrc` `.netrc` `.pgpass` `.htpasswd` `.git-credentials` `credentials.json` です（深さ 32 まで。シンボリックリンクは指す先の種類で扱います）。`repo-history` はリポジトリのルートでしか実行できません。これ以外の名前の機密ファイルは守れないので、リポジトリに置かないでください。
 - 待ち受けは `LAN_IP` のアドレスだけです。全レスポンスにセキュリティヘッダを付け、画面には CSP を付けて外部読み込みを遮断します。
 - 旧版から更新する場合は、`/etc/voicebot.env` に `LAN_IP=<サーバーのIP>` を追記してから `./deploy.sh --restart` してください（`setup.sh` の再実行でも追記されます）。
@@ -50,14 +50,16 @@
 
 ```bash
 ./setup.sh
-# 非対話の場合（deploy key を登録済みであること）
+# 非対話の場合（非公開リポジトリは deploy key を登録済みであること）
 REPOS="you/a you/b" ./setup.sh
 # または .env に書く（cp .env.example .env して編集。.env は git 管理外。環境変数が優先）
 ```
 
-`setup.sh` が行うこと: 依存導入（mkcert、Node）、`voicebot` ユーザー作成、リポジトリごとの deploy key 生成、クローン、証明書発行、合言葉の生成、systemd 登録、ufw 設定、agy ログイン、ルート証明書の一時配信。再実行しても既存の合言葉は維持されます。
+`setup.sh` が行うこと: 依存導入（mkcert、Node）、`voicebot` ユーザー作成、非公開リポジトリごとの deploy key 生成、クローン、証明書発行、合言葉の生成、systemd 登録、ufw 設定、agy ログイン、ルート証明書の一時配信。再実行しても既存の合言葉は維持されます。
 
-**deploy key の登録**: 未登録のリポジトリがあると、`setup.sh` が公開鍵と登録ページの URL（`https://github.com/<owner>/<repo>/settings/keys/new`）を表示して待ちます。GitHub に登録して Enter を押すと続行します。リポジトリを追加するときは `REPOS` に足して再実行してください。旧方式（トークン）から移行した場合は、古いトークンを GitHub で失効させてください。
+**公開/非公開の判定**: 認証なしで `https://github.com/<owner>/<repo>.git` を参照できるリポジトリは公開とみなし、鍵を作らず HTTPS でクローンします（10 分ごとの同期も同じ URL）。参照できないものは非公開として次の deploy key を使います。
+
+**deploy key の登録（非公開リポジトリのみ）**: 未登録のリポジトリがあると、`setup.sh` が公開鍵と登録ページの URL（`https://github.com/<owner>/<repo>/settings/keys/new`）を表示して待ちます。GitHub に登録して Enter を押すと続行します。リポジトリを追加するときは `REPOS` に足して再実行してください。旧方式（トークン）から移行した場合は、古いトークンを GitHub で失効させてください。
 
 最後に表示される URL でスマホにルート証明書（`rootCA.crt`）を入れて信頼設定し、`https://<サーバーのIP>:8443` を開いて合言葉を入力します。
 
