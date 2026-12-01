@@ -30,6 +30,8 @@ bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト（依存は openssl のみ）
 ```
 
+PR と main への push では GitHub Actions（`.github/workflows/ci.yml`）が同じ 2 つのテストを自動実行します。
+
 ## 変更時の注意
 
 - コードのコメントは日本語で書く。
