@@ -16,6 +16,8 @@ if (!LAN_IP) throw new Error("LAN_IP が未設定です（/etc/voicebot.env に 
 if (!net.isIP(LAN_IP) || ["0.0.0.0", "::"].includes(LAN_IP)) throw new Error("LAN_IP は全インターフェースを指さない IP アドレスにしてください");
 const TIMEOUT_MS = Number(process.env.TIMEOUT_MS ?? 120_000);
 const DAILY_LIMIT = 200;
+// 複数端末から同時に質問が来たら、先に処理中のものが終わるまでこの時間だけ順番待ちさせる（0 なら待たず即 409）
+const QUEUE_WAIT_MS = Number(process.env.QUEUE_WAIT_MS ?? 15_000);
 const EFFORT = process.env.EFFORT ?? "low";
 const REPO_HISTORY = "/usr/local/bin/repo-history";  // 履歴調査専用ラッパー（root所有・引数検証あり）
 const AGY_MODEL = process.env.AGY_MODEL;  // agy 用。例: gemini-4-neon-low (未指定なら agy の既定)
@@ -23,6 +25,23 @@ const CLAUDE_MODEL = process.env.CLAUDE_MODEL;  // claude 用。例: sonnet (未
 
 const sessions = new Map<string, { id: string }>();
 let busy = false, today = "", count = 0;
+const waiters: Array<() => void> = [];   // 順番待ちの質問（先着順）
+// 処理枠を取る。空いていれば即 true、埋まっていれば最大 QUEUE_WAIT_MS まで待つ（待っている間に切断されたら false）
+function acquire(signal: AbortSignal): Promise<boolean> {
+  if (!busy) { busy = true; return Promise.resolve(true); }
+  return new Promise((resolve) => {
+    const take = () => { clearTimeout(t); signal.removeEventListener("abort", giveUp); resolve(true); };   // 枠は release から引き継ぐ（busy は true のまま）
+    const giveUp = () => {
+      clearTimeout(t); signal.removeEventListener("abort", giveUp);
+      const i = waiters.indexOf(take); if (i >= 0) waiters.splice(i, 1);
+      resolve(false);
+    };
+    const t = setTimeout(giveUp, QUEUE_WAIT_MS);
+    signal.addEventListener("abort", giveUp, { once: true });
+    waiters.push(take);
+  });
+}
+function release() { const next = waiters.shift(); if (next) next(); else busy = false; }
 const fails = new Map<string, { n: number; until: number }>();
 
 const listRepos = () =>
@@ -242,13 +261,18 @@ https.createServer(
       if (req.method === "POST" && req.url === "/ask") {
         const d = new Date().toDateString();
         if (d !== today) { today = d; count = 0; }
-        if (++count > DAILY_LIMIT) return json(res, 429, { error: "今日の上限です" });
-        if (busy) return json(res, 409, { error: "処理中です" });
-        busy = true;
+        if (count >= DAILY_LIMIT) return json(res, 429, { error: "今日の上限です" });
+        if (busy && QUEUE_WAIT_MS <= 0) return json(res, 409, { error: "処理中です" });
         res.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
         // クライアントが切断したらエージェントも止める(次の質問が「処理中」で詰まらないように)
         const ac = new AbortController();
         res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+        if (busy) res.write(JSON.stringify({ progress: "他の端末の処理が終わるのを待っています" }) + "\n");
+        if (!(await acquire(ac.signal))) {
+          if (!ac.signal.aborted) res.end(JSON.stringify({ error: "他の端末が処理中です。少し待ってからもう一度話してください" }) + "\n");
+          return;
+        }
+        count++;  // 実際に処理を始めるものだけ数える（待ち切れず諦めた分は数えない）
         try {
           await askAgent(agent, repo, String(text), (o) => res.write(JSON.stringify(o) + "\n"), ac.signal);
           res.end(JSON.stringify({ done: true }) + "\n");
@@ -257,7 +281,7 @@ https.createServer(
           const msg = ac.signal.aborted ? "中断しました" : known.includes(e?.message) ? e.message : "失敗しました";
           res.end(JSON.stringify({ error: msg }) + "\n");
         }
-        finally { busy = false; }
+        finally { release(); }
         return;
       }
       json(res, 404, {});
