@@ -30,6 +30,9 @@
   #tok { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px }
   #lm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
   #lm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
+  .field { display: flex; align-items: center; gap: 8px }
+  .field span { min-width: 5.5em; font-size: .9em; color: var(--sub) }
+  .field select { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 0 10px }
   #reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, white) }
   #ver { font-size: .8em; color: var(--sub); line-height: 1.5 }
   #ver summary { min-height: 32px; display: flex; align-items: center }
@@ -65,9 +68,14 @@
       <label><input type="radio" name="lm" value="split">AIごとに分ける</label>
       <label><input type="radio" name="lm" value="merged">まとめて区切り線</label>
     </div>
+    <label class="field"><span>認識する言語</span><select id="lang">
+      <option value="ja-JP">日本語</option><option value="en-US">English (US)</option>
+      <option value="en-GB">English (UK)</option><option value="zh-CN">中文（普通话）</option><option value="ko-KR">한국어</option>
+    </select></label>
+    <label class="field"><span>読み上げの声</span><select id="voice"></select></label>
     <p id="privacy" role="note">⚠ 音声認識はブラウザの機能で、話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。</p>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.4 (音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.5 (音声認識の言語と読み上げの声を設定可能に・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
@@ -199,10 +207,31 @@ document.addEventListener("visibilitychange", () => {
   if (wantLock && document.visibilityState === "visible") keepAwake(true);
 });
 
+// 音声認識の言語と読み上げの声（端末ごとに保存）。読み上げの言語は認識の言語に合わせる
+let speechLang = localStorage.getItem("lang") || "ja-JP";
+if (![...$("lang").options].some((o) => o.value === speechLang)) speechLang = "ja-JP";
+let voiceName = localStorage.getItem("voice") || "";   // 空 = 端末の既定
+const pickVoice = () => voiceName ? speechSynthesis.getVoices().find((v) => v.name === voiceName) : undefined;
+const fillVoices = () => {
+  const base = speechLang.split("-")[0];
+  const vs = speechSynthesis.getVoices().filter((v) => v.lang.replace("_", "-").split("-")[0] === base);
+  $("voice").replaceChildren(new Option("端末の既定", ""), ...vs.map((v) => new Option(v.name, v.name)));
+  $("voice").value = vs.some((v) => v.name === voiceName) ? voiceName : "";
+};
+$("lang").value = speechLang;
+$("lang").onchange = () => {
+  speechLang = $("lang").value; localStorage.setItem("lang", speechLang);
+  if (rec) rec.lang = speechLang;
+  voiceName = ""; localStorage.removeItem("voice"); fillVoices();
+};
+$("voice").onchange = () => { voiceName = $("voice").value; localStorage.setItem("voice", voiceName); };
+speechSynthesis.addEventListener("voiceschanged", fillVoices);   // 声の一覧は遅れて読み込まれる端末がある
+fillVoices();
+
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (!SR) log("エラー", "このブラウザは音声認識に対応していません");
 const rec = SR ? new SR() : null;
-if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
+if (rec) { rec.lang = speechLang; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
 // 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
 let talking = false;
 const label = (t) => {
@@ -302,7 +331,7 @@ if (rec) {
       const est = 8000 + t.length * 500;
       stopBeep(); pending++; ests.push(est); label("話してます…");
       if (pending === 1) kick(est);
-      const u = new SpeechSynthesisUtterance(t); u.lang = "ja-JP";
+      const u = new SpeechSynthesisUtterance(t); u.lang = speechLang; u.voice = pickVoice() ?? null;
       u.onstart = () => kick(ests[0] ?? est);
       u.onend = u.onerror = () => {
         if (over) return;

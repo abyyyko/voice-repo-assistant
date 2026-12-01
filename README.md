@@ -83,6 +83,7 @@ bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
 ```
 
+- 音声認識の言語（日本語・英語・中国語・韓国語）と読み上げの声は、画面の ⚙ から選べます（端末に保存）。AI への指示は日本語で回答する前提なので、言語を変えても回答は日本語のままです。
 - 利用者に見える挙動や `server/` を変えたら、`server/index.html` の `version:` 表示も更新します。スマホで反映確認に使います。
 - 開発ルールは `CLAUDE.md` を参照してください。
 
