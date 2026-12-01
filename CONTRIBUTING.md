@@ -28,6 +28,7 @@ squash merge するので、PR タイトルを同じ形式にしてください�
 ```bash
 bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト（依存は openssl のみ）
+node --test server/idle.browser.test.ts  # 無言での自動終了を headless Chrome で確認（Chrome が無ければスキップ）
 ```
 
 ## 変更時の注意

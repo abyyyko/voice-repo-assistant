@@ -17,6 +17,7 @@
 | `server/repo-history` | agy に許可する読み取り専用の git 履歴ラッパー（root 所有で配置） |
 | `server/repo-history.test.sh` | `repo-history` の単体テスト |
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
+| `server/idle.browser.test.ts` | 画面の「無言で自動終了」を headless Chrome で確認するテスト（`?idle=ミリ秒` で待ち時間を縮める。Chrome が無ければスキップ） |
 | `TASKS.md` | 旧タスク管理表の完了履歴（現在のタスクは GitHub Issues） |
 | `CONTRIBUTING.md` | 開発への参加方法（ブランチ・コミット・PR） |
 | `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期） |
@@ -81,6 +82,7 @@ REPOS="you/a you/b" ./setup.sh
 ./serve-ca.sh          # 証明書を別のスマホへ配るとき
 bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
+node --test server/idle.browser.test.ts  # 画面の自動終了（headless Chrome）
 ```
 
 - 利用者に見える挙動や `server/` を変えたら、`server/index.html` の `version:` 表示も更新します。スマホで反映確認に使います。
