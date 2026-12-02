@@ -77,7 +77,9 @@ async function startServer(extraEnv: Record<string, string> = {}): Promise<numbe
   const port = nextPort++;
   const p = spawn(process.execPath, [path.join(HERE, "server.ts")], {
     cwd: T,
-    env: { ...process.env, PORT: String(port), LAN_IP: "127.0.0.1", TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}`, ...extraEnv },
+    env: { ...process.env, PORT: String(port), LAN_IP: "127.0.0.1", TOKEN, REPOS_DIR: REPOS, PATH: `${BIN}:${process.env.PATH}`,
+      SESSIONS_FILE: path.join(T, `sessions-${port}.json`),  // サーバーごとに別（テスト間で会話を共有しない）
+      ...extraEnv },
     stdio: ["ignore", "pipe", "inherit"],
   });
   procs.push(p);
@@ -346,4 +348,26 @@ test("claude でツールが拒否されたら調べきれなかった旨を足�
   assert.match(r.events[1].delta, /調べきれませんでした/);
   setMode("fail");
   assert.deepEqual((await ask(port, "alpha", "q", "claude")).events, [{ error: "失敗しました" }]);
+});
+
+test("会話IDは再起動後も引き継がれ、/reset で消える", async () => {
+  const sf = path.join(T, "sessions-persist.json");
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  const p1 = await startServer({ SESSIONS_FILE: sf });
+  await ask(p1, "beta", "q", "agy");
+  assert.equal(JSON.parse(fs.readFileSync(sf, "utf8"))["agy:beta"].id, "conv-1");
+  assert.equal(fs.statSync(sf).mode & 0o777, 0o600);
+  const p2 = await startServer({ SESSIONS_FILE: sf });   // 別プロセス = 再起動
+  await ask(p2, "beta", "q", "agy");
+  assert.match(argsLog().split("CALL ").filter(Boolean)[1], /--conversation conv-1/);
+  await req(p2, "POST", "/reset", { token: TOKEN, body: JSON.stringify({ repo: "beta" }) });
+  assert.deepEqual(JSON.parse(fs.readFileSync(sf, "utf8")), {});
+});
+
+test("壊れた会話IDファイルでも起動できる", async () => {
+  const sf = path.join(T, "sessions-broken.json");
+  fs.writeFileSync(sf, "{broken");
+  const port = await startServer({ SESSIONS_FILE: sf });
+  assert.equal((await req(port, "GET", "/repos", { token: TOKEN })).status, 200);
 });
