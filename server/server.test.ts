@@ -117,6 +117,13 @@ test("GET / は合言葉なしで HTML を返し、キャッシュさせない",
   assert.match(r.body, /version:/);
 });
 
+test("GET /?クエリ付きでも HTML を返す（画面のテスト用パラメータ用）", async () => {
+  const port = await startServer();
+  const r = await req(port, "GET", "/?idle=1500");
+  assert.equal(r.status, 200);
+  assert.match(r.body, /version:/);
+});
+
 test("全レスポンスにセキュリティヘッダが付き、CSP は HTML にだけ付く", async () => {
   const port = await startServer();
   const html = await req(port, "GET", "/");

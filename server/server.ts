@@ -217,7 +217,7 @@ https.createServer(
     try {
       for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);  // writeHead の指定で上書きされる（HTML の no-cache 等）
       const ip = req.socket.remoteAddress ?? "";
-      if (req.method === "GET" && req.url === "/") {
+      if (req.method === "GET" && req.url?.split("?")[0] === "/") {   // ?idle= などのクエリ付きでも画面を返す
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "Content-Security-Policy": CSP });
         return res.end(fs.readFileSync(htmlUrl));
       }
