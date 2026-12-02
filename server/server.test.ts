@@ -260,8 +260,8 @@ test("前置きだけでツールが拒否された場合は、調べきれな�
   assert.equal(r.events.at(-1)?.done, true);
 });
 
-test("処理中の質問があるときは 409、切断すると agy が止まり次の質問が通る", async () => {
-  const port = await startServer();
+test("順番待ちを無効にすると、処理中の質問には 409、切断すると agy が止まり次の質問が通る", async () => {
+  const port = await startServer({ QUEUE_WAIT_MS: "0" });
   setMode("slow");
   fs.rmSync(KILLED, { force: true });
   // 1つ目は応答を待たずに途中で切断する
@@ -346,4 +346,57 @@ test("claude でツールが拒否されたら調べきれなかった旨を足�
   assert.match(r.events[1].delta, /調べきれませんでした/);
   setMode("fail");
   assert.deepEqual((await ask(port, "alpha", "q", "claude")).events, [{ error: "失敗しました" }]);
+});
+
+// 処理中の質問を1つ立てておくヘルパー（応答は待たず、返した関数で切断する）
+function hold(port: number): () => void {
+  const r = https.request({ host: "127.0.0.1", port, method: "POST", path: "/ask", rejectUnauthorized: false, headers: { "x-token": TOKEN } });
+  r.on("error", () => {}); r.on("response", (res) => res.resume());
+  r.end(JSON.stringify({ repo: "alpha", text: "先の質問" }));
+  return () => r.destroy();
+}
+
+test("別の端末が処理中なら順番待ちし、終わったら続けて答える（待機中は progress を返す）", async () => {
+  const port = await startServer();
+  setMode("slow");
+  const stop = hold(port);
+  await new Promise((r) => setTimeout(r, 400));
+  const pending = ask(port);   // 先の質問が終わるまで待たされる
+  await new Promise((r) => setTimeout(r, 300));
+  setMode("ok");
+  stop();   // 先の質問が終わる（切断で agy が止まる）
+  const r = await pending;
+  assert.equal(r.status, 200);
+  assert.match(r.events[0].progress, /他の端末/);
+  assert.deepEqual(r.events.at(-1), { done: true });
+  assert.ok(r.events.some((e) => e.delta === "こんにちは。"));
+});
+
+test("待ち時間を超えたら『他の端末が処理中です』を返す", async () => {
+  const port = await startServer({ QUEUE_WAIT_MS: "300" });
+  setMode("slow");
+  const stop = hold(port);
+  await new Promise((r) => setTimeout(r, 400));
+  const r = await ask(port);
+  assert.match(r.events.at(-1).error, /他の端末が処理中/);
+  stop();
+});
+
+test("順番待ちの途中で切断した質問は、後続の邪魔をしない", async () => {
+  const port = await startServer();
+  setMode("slow");
+  const stop = hold(port);
+  await new Promise((r) => setTimeout(r, 300));
+  const waiter = https.request({ host: "127.0.0.1", port, method: "POST", path: "/ask", rejectUnauthorized: false, headers: { "x-token": TOKEN } });
+  waiter.on("error", () => {}); waiter.on("response", (res) => res.resume());
+  waiter.end(JSON.stringify({ repo: "alpha", text: "待つ質問" }));
+  await new Promise((r) => setTimeout(r, 200));
+  waiter.destroy();   // 待機中に諦める
+  await new Promise((r) => setTimeout(r, 100));
+  setMode("ok");
+  const pending = ask(port);
+  await new Promise((r) => setTimeout(r, 200));
+  stop();
+  assert.equal((await pending).events.at(-1).done, true);
+  assert.equal(argsLog().split("CALL ").filter((c) => c.includes("待つ質問")).length, 0, "諦めた質問は処理されない");
 });
