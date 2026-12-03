@@ -138,6 +138,15 @@ test("読み上げ: 端末内の音声が無ければ読み上げず、承知し
   assert.deepEqual(await askOnce(4), [], "端末内の音声があっても「読み上げない」を選べる");
   await evalJs(`document.querySelector("input[name=tts][value=on]").click(); window.voices.pop(); paintTts()`);
   assert.deepEqual(await askOnce(5), [], "端末内の音声で選んだ「読み上げる」は、ネット音声への同意にならない");
+  // サーバー合成を選ぶと /speak を呼び、端末の読み上げは使わない
+  await evalJs(`window.sent = []; serverTts = ["openjtalk"]; const f = window.fetch;
+    window.fetch = (url, o) => url === "/speak" ? (window.sent.push(JSON.parse(o.body)), Promise.resolve(new Response("", { status: 500 }))) : f(url, o);
+    paintTts(); document.querySelector("input[name=tts][value=openjtalk]").click()`);
+  assert.match(await evalJs(note), /Open JTalk で読み上げます/);
+  assert.equal(await evalJs(`document.querySelector("input[name=tts][value=voicevox]").disabled`), true, "未導入のエンジンは選べない");
+  assert.deepEqual(await askOnce(6), []);
+  assert.deepEqual(await evalJs(`window.sent`), [{ text: "回答です。", engine: "openjtalk" }]);
+  assert.match(await evalJs(LOG), /サーバーの音声合成に失敗しました/);
   await evalJs(`talking = false`);
   close();
 });
