@@ -6,11 +6,11 @@
 flowchart LR
   subgraph phone["スマホのブラウザ (server/index.html)"]
     SR["音声認識<br/>ブラウザ(クラウド送信の恐れ) または<br/>録音→サーバー(Whisper・LAN内)"]
-    TTS["読み上げ<br/>speechSynthesis"]
+    TTS["読み上げ<br/>speechSynthesis (端末内の音声) または<br/>POST /speak の WAV を再生(サーバー合成)"]
   end
 
   subgraph srv["server.ts (Node / HTTPS :8443 / systemd 常駐)"]
-    EP["GET / ・ GET /repos<br/>POST /reset ・ POST /ask<br/>POST /transcribe (WAV → whisper-cli)"]
+    EP["GET / ・ GET /repos<br/>POST /reset ・ POST /ask<br/>POST /transcribe (WAV → whisper-cli)<br/>POST /speak (Open JTalk / VOICEVOX → WAV)"]
     GUARD["/ask のガード<br/>合言葉(5回失敗で15分ロック)<br/>同時実行1件 ・ 1日200回<br/>120秒タイムアウト ・ 切断で agy 停止"]
     SES[("sessions: repo → 会話ID")]
     EP --> GUARD

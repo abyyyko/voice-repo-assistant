@@ -51,6 +51,59 @@ function transcribe(wav: Buffer): Promise<string> {
   });
 }
 
+// サーバー側の音声合成。回答の文章を LAN の外へ出さずに読み上げる（ブラウザの読み上げはネット合成になり得るため）。
+// OPENJTALK_VOICE（.htsvoice のパス）で Open JTalk、VOICEVOX_URL で VOICEVOX エンジンが有効になる
+const OPENJTALK_BIN = process.env.OPENJTALK_BIN ?? "open_jtalk";
+const OPENJTALK_VOICE = process.env.OPENJTALK_VOICE;
+const OPENJTALK_DIC = process.env.OPENJTALK_DIC ?? "/var/lib/mecab/dic/open-jtalk/naist-jdic";
+const VOICEVOX_URL = process.env.VOICEVOX_URL?.replace(/\/+$/, "");
+// 文章を外へ出さないため、VOICEVOX はこのサーバー内（ループバック）だけを許可する
+if (VOICEVOX_URL && !["127.0.0.1", "localhost", "[::1]"].includes(new URL(VOICEVOX_URL).hostname)) throw new Error("VOICEVOX_URL は 127.0.0.1 などのループバックにしてください");
+const VOICEVOX_SPEAKER = Number(process.env.VOICEVOX_SPEAKER ?? 3);  // 3 = ずんだもん（ノーマル）
+const VOICEVOX_CREDIT = process.env.VOICEVOX_CREDIT ?? "VOICEVOX:ずんだもん";  // 話者を変えたら合わせて変える
+const TTS_TIMEOUT_MS = Number(process.env.TTS_TIMEOUT_MS ?? 60_000);
+const TTS_MAX = 300;     // 1回の文字数。open_jtalk は1行約1KBまでしか読めない
+const TTS_QUEUE = 4;     // 実行中を含めて受け付ける数
+
+const ENGINES: Record<string, { enabled: () => boolean; synth: (text: string) => Promise<Buffer> }> = {
+  openjtalk: {
+    enabled: () => !!OPENJTALK_VOICE,
+    synth(text) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "voicebot-tts-"));
+      const file = path.join(dir, "out.wav");
+      return new Promise<Buffer>((resolve, reject) => {
+        const { TOKEN: _omit, ...env } = process.env;
+        // 文章は引数ではなく標準入力で渡す（プロセス一覧に出さない）
+        const p = spawn(OPENJTALK_BIN, ["-x", OPENJTALK_DIC, "-m", OPENJTALK_VOICE!, "-ow", file], { env, stdio: ["pipe", "ignore", "ignore"] });
+        const timer = setTimeout(() => p.kill("SIGKILL"), TTS_TIMEOUT_MS);
+        const cleanup = () => { clearTimeout(timer); fs.rmSync(dir, { recursive: true, force: true }); };
+        p.on("error", (e) => { cleanup(); reject(e); });
+        p.on("close", (code) => {
+          try { if (code !== 0) throw new Error("open_jtalk failed"); resolve(fs.readFileSync(file)); }
+          catch (e) { reject(e); }
+          finally { cleanup(); }
+        });
+        p.stdin.on("error", () => {});
+        p.stdin.end(text + "\n");
+      });
+    },
+  },
+  voicevox: {
+    enabled: () => !!VOICEVOX_URL,
+    async synth(text) {
+      const signal = AbortSignal.timeout(TTS_TIMEOUT_MS);
+      const q = await fetch(`${VOICEVOX_URL}/audio_query?speaker=${VOICEVOX_SPEAKER}&text=${encodeURIComponent(text)}`, { method: "POST", signal });
+      if (!q.ok) throw new Error("voicevox query failed");
+      const r = await fetch(`${VOICEVOX_URL}/synthesis?speaker=${VOICEVOX_SPEAKER}`, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: await q.text() });
+      if (!r.ok) throw new Error("voicevox synthesis failed");
+      return Buffer.from(await r.arrayBuffer());
+    },
+  },
+};
+const ttsEngines = () => Object.keys(ENGINES).filter((n) => ENGINES[n].enabled());
+// 合成は1件ずつ順に実行する（CPU を使い切らないように）
+let ttsTail: Promise<unknown> = Promise.resolve(), ttsWaiting = 0;
+
 const sessions = new Map<string, { id: string }>();
 let busy = false, today = "", count = 0;
 const fails = new Map<string, { n: number; until: number }>();
@@ -256,7 +309,7 @@ https.createServer(
       if (req.method === "GET" && req.url === "/repos") return json(res, 200, listRepos());
       if (req.method === "GET" && req.url === "/agents") return json(res, 200, Object.keys(AGENTS));
 
-      if (req.method === "GET" && req.url === "/config") return json(res, 200, { whisper: !!WHISPER_MODEL });
+      if (req.method === "GET" && req.url === "/config") return json(res, 200, { whisper: !!WHISPER_MODEL, tts: ttsEngines(), voicevoxCredit: VOICEVOX_CREDIT });
       if (req.method === "POST" && req.url === "/transcribe") {
         if (!WHISPER_MODEL) return json(res, 501, { error: "サーバー側の音声認識は設定されていません" });
         const chunks: Buffer[] = []; let size = 0;
@@ -275,6 +328,24 @@ https.createServer(
       let parsed: any;
       try { parsed = JSON.parse(body || "{}"); } catch { return json(res, 400, { error: "bad json" }); }
       const { repo, text } = parsed;
+      if (req.method === "POST" && req.url === "/speak") {
+        const engine = parsed.engine;
+        if (typeof engine !== "string" || !ttsEngines().includes(engine)) return json(res, 501, { error: "この音声合成は設定されていません" });
+        const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "";
+        if (!t || t.length > TTS_MAX) return json(res, 400, { error: "文章が空か長すぎます" });
+        if (ttsWaiting >= TTS_QUEUE) return json(res, 409, { error: "音声合成が混み合っています" });
+        ttsWaiting++;
+        // 待っている間に切断された依頼は合成しない
+        const job = ttsTail.then(() => (res.destroyed ? null : ENGINES[engine].synth(t)));
+        ttsTail = job.catch(() => {});
+        try {
+          const wav = await job;
+          if (!wav) return;
+          res.writeHead(200, { "Content-Type": "audio/wav" });
+          return res.end(wav);
+        } catch { return json(res, 500, { error: "音声の合成に失敗しました" }); }
+        finally { ttsWaiting--; }
+      }
       const agent = parsed.agent ?? "agy";  // 未指定は agy（旧クライアント互換）
       if (!listRepos().includes(repo)) return json(res, 400, { error: "bad repo" });
       if (typeof agent !== "string" || !Object.hasOwn(AGENTS, agent)) return json(res, 400, { error: "bad agent" });

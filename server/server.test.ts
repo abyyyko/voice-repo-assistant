@@ -3,6 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
+import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -362,10 +363,10 @@ test("claude でツールが拒否されたら調べきれなかった旨を足�
 
 test("/config は whisper の有無を返し、未設定なら /transcribe は 501", async () => {
   const port = await startServer();
-  assert.deepEqual(JSON.parse((await req(port, "GET", "/config", { token: TOKEN })).body), { whisper: false });
+  assert.equal(JSON.parse((await req(port, "GET", "/config", { token: TOKEN })).body).whisper, false);
   assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).status, 501);
   const port2 = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
-  assert.deepEqual(JSON.parse((await req(port2, "GET", "/config", { token: TOKEN })).body), { whisper: true });
+  assert.equal(JSON.parse((await req(port2, "GET", "/config", { token: TOKEN })).body).whisper, true);
 });
 
 test("/transcribe は合言葉が必要で、WAV だけを受け付け、whisper の結果を整えて返す", async () => {
@@ -392,4 +393,58 @@ test("/transcribe: 無音は空文字、失敗は 500、大きすぎる音声は
   assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).status, 500);
   const big = await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf(5_100_000) }).catch(() => ({ status: 413 }));
   assert.equal(big.status, 413);
+});
+
+// --- 音声合成 ---
+const speak = (port: number, engine: string, text: unknown, token = TOKEN) =>
+  req(port, "POST", "/speak", { token, body: JSON.stringify({ engine, text }) });
+const config = async (port: number) => JSON.parse((await req(port, "GET", "/config", { token: TOKEN })).body);
+
+test("/speak: 未設定のエンジンは 501、合言葉が無ければ 401", async () => {
+  const port = await startServer();
+  assert.deepEqual((await config(port)).tts, []);
+  for (const e of ["openjtalk", "voicevox", "toString"]) assert.equal((await speak(port, e, "あ")).status, 501, e);
+  assert.equal((await speak(port, "openjtalk", "あ", "")).status, 401);
+});
+
+test("/speak openjtalk: 文章は標準入力で渡して WAV を返し、一時ファイルを残さない", async () => {
+  // ダミー open_jtalk。引数と標準入力を記録し、-ow の先へ WAV もどきを書く
+  fs.writeFileSync(path.join(BIN, "open_jtalk"), `#!/bin/bash
+printf 'JTALK %s\\n' "$*" >> "${ARGS_LOG}"
+[ -n "\${TOKEN:-}" ] && echo "TOKEN_LEAKED" >> "${ARGS_LOG}"
+read -r text; echo "STDIN $text" >> "${ARGS_LOG}"
+[ "$text" = "失敗" ] && exit 1
+while [ "$1" != "-ow" ]; do shift; done; printf 'RIFFdummy' > "$2"
+`, { mode: 0o755 });
+  const port = await startServer({ OPENJTALK_VOICE: "/tmp/dummy.htsvoice" });
+  fs.writeFileSync(ARGS_LOG, "");
+  assert.deepEqual((await config(port)).tts, ["openjtalk"]);
+  const r = await speak(port, "openjtalk", "こんにちは。\n元気です。");
+  assert.equal(r.status, 200);
+  assert.equal(r.headers["content-type"], "audio/wav");
+  assert.equal(r.body, "RIFFdummy");
+  const log = argsLog();
+  assert.match(log, /STDIN こんにちは。 元気です。/);
+  assert.doesNotMatch(log.match(/JTALK .*/)![0], /こんにちは/);
+  assert.doesNotMatch(log, /TOKEN_LEAKED/);
+  assert.equal(fs.existsSync(log.match(/-ow (\S+)/)![1]), false);
+  assert.equal((await speak(port, "openjtalk", "失敗")).status, 500);
+  assert.equal((await speak(port, "openjtalk", "あ".repeat(301))).status, 400);
+  assert.equal((await speak(port, "openjtalk", 1)).status, 400);
+});
+
+test("/speak voicevox: audio_query と synthesis を呼んで WAV を返す", async () => {
+  const calls: string[] = [];
+  const engine = http.createServer((q, s) => { calls.push(decodeURIComponent(q.url!)); s.end(q.url!.startsWith("/audio_query") ? "{}" : "RIFFvox"); });
+  await new Promise<void>((ok) => engine.listen(0, "127.0.0.1", ok));
+  try {
+    const port = await startServer({ VOICEVOX_URL: `http://127.0.0.1:${(engine.address() as any).port}` });
+    assert.deepEqual((await config(port)).tts, ["voicevox"]);
+    assert.equal((await speak(port, "voicevox", "やあ")).body, "RIFFvox");
+    assert.deepEqual(calls, ["/audio_query?speaker=3&text=やあ", "/synthesis?speaker=3"]);
+  } finally { engine.close(); }
+});
+
+test("VOICEVOX_URL はループバック以外だと起動しない", async () => {
+  await assert.rejects(startServer({ VOICEVOX_URL: "http://example.com:50021" }), /異常終了/);
 });
