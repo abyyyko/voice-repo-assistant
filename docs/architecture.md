@@ -6,7 +6,7 @@
 flowchart LR
   subgraph phone["スマホのブラウザ (server/index.html)"]
     SR["音声認識<br/>ブラウザ(クラウド送信の恐れ) または<br/>録音→サーバー(Whisper・LAN内)"]
-    TTS["読み上げ<br/>speechSynthesis"]
+    TTS["読み上げ<br/>speechSynthesis<br/>(端末内の音声。無ければ文字だけ)"]
   end
 
   subgraph srv["server.ts (Node / HTTPS :8443 / systemd 常駐)"]
