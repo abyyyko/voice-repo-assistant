@@ -56,6 +56,9 @@
   #agents button[aria-checked=true] { background: var(--accent); color: var(--on-accent) }
   #agent-note { font-size: .88em; color: var(--sub); min-height: 1.4em }
   #privacy { margin: .4em 0; font-size: .85em; color: var(--danger) }
+  #privacy.safe { color: var(--sub) }
+  #sttm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
+  #sttm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
   #log { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px }
   .msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; word-break: break-word }
   .msg.me { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px }
@@ -83,14 +86,18 @@
       <label><input type="radio" name="lm" value="split">AIごとに分ける</label>
       <label><input type="radio" name="lm" value="merged">まとめて区切り線</label>
     </div>
-    <p id="privacy" role="note">⚠ 音声認識はブラウザの機能で、話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。</p>
+    <div id="sttm" role="radiogroup" aria-label="音声認識の方式">
+      <label><input type="radio" name="stt" value="server">このサーバー（LAN内）</label>
+      <label><input type="radio" name="stt" value="browser">ブラウザ</label>
+    </div>
+    <p id="privacy" role="note"></p>
     <div id="thm" role="radiogroup" aria-label="テーマ">
       <label><input type="radio" name="thm" value="auto">システム設定</label>
       <label><input type="radio" name="thm" value="light">ライト</label>
       <label><input type="radio" name="thm" value="dark">ダーク</label>
     </div>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.5 (ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-04.1 (サーバー側の音声認識（Whisper）を選べるように・ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
@@ -177,6 +184,7 @@ $("load").onclick = async () => {
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
   if (list.includes(keep)) $("repo").value = keep;
   await loadAgents();
+  await loadConfig();
 };
 // AI の種類(agy / claude)。質問ごとに選べて、会話はAIごと・リポジトリごとに別に続く。選択は端末に保存する
 // 一覧を取れなかったときも、サーバーの既定と同じ agy で続けられるようにしておく
@@ -232,9 +240,97 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!SR) log("エラー", "このブラウザは音声認識に対応していません");
 const rec = SR ? new SR() : null;
 if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
+// 音声認識の方式。server = このサーバー(LAN内)の Whisper で文字起こし（音声は外へ出ない）/ browser = ブラウザの音声認識
+// （Chrome 等はクラウドへ音声を送る）。サーバーが対応していれば既定は server。選択は端末に保存する
+let serverStt = null;   // サーバーが Whisper に対応しているか（/config で取得）
+let sttPref = localStorage.getItem("stt");   // "server" | "browser" | null(未選択)
+const useServer = () => serverStt && sttPref !== "browser";
+const paintStt = () => {
+  const server = useServer();
+  for (const r of document.querySelectorAll("input[name=stt]")) {
+    r.checked = r.value === (server ? "server" : "browser");
+    r.disabled = r.value === "server" && !serverStt;
+  }
+  const p = $("privacy");
+  p.classList.toggle("safe", server);
+  p.textContent = server
+    ? "音声はこのサーバー（LAN 内）だけで文字起こしします。外部には送られません。"
+    : "⚠ ブラウザの音声認識を使っています。話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。"
+      + (serverStt === false ? "（このサーバーはローカル音声認識に未対応です）" : "");
+};
+for (const r of document.querySelectorAll("input[name=stt]")) {
+  r.onchange = () => { sttPref = r.value; localStorage.setItem("stt", sttPref); paintStt(); };
+}
+const loadConfig = async () => {
+  try { const c = await api("/config"); serverStt = !!c.whisper; } catch { serverStt = false; }
+  paintStt();
+};
+paintStt();
+
+// サーバー認識: 声を検出して録音し、話し終わったら 16kHz の WAV にして /transcribe へ送る
+const VAD_RMS = 0.02, VAD_END_MS = 1200, SPEECH_MAX_MS = 30_000;
+let micStream = null, sttStopFn = null;
+const toWav = (chunks, rate) => {
+  const n = chunks.reduce((a, c) => a + c.length, 0), src = new Float32Array(n);
+  let o = 0; for (const c of chunks) { src.set(c, o); o += c.length; }
+  const ratio = rate / 16000, len = Math.floor(n / ratio), buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf);
+  const str = (off, t) => { for (let i = 0; i < t.length; i++) v.setUint8(off + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + len * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, len * 2, true);
+  for (let i = 0; i < len; i++) {   // 平均を取りながら間引く（簡易なダウンサンプリング）
+    const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = a; j < b && j < n; j++) sum += src[j];
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sum / (b - a))) * 0x7fff, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+};
+const serverListen = async () => {
+  const my = gen;
+  try {
+    micStream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch { log("エラー", "マイクが許可されていません"); stopTalking(); return; }
+  if (!talking || my !== gen || busy || sttStopFn) return;
+  label("聞いてます…(タップで終了)");
+  const src = actx.createMediaStreamSource(micStream), node = actx.createScriptProcessor(4096, 1, 1);
+  let chunks = [], started = false, lastVoice = 0, t0 = 0, closed = false;
+  const close = () => { closed = true; node.onaudioprocess = null; try { src.disconnect(); node.disconnect(); } catch {} sttStopFn = null; };
+  sttStopFn = close;
+  node.onaudioprocess = (ev) => {
+    if (closed) return;
+    const d = new Float32Array(ev.inputBuffer.getChannelData(0));
+    let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+    const now = performance.now();
+    if (Math.sqrt(sum / d.length) > VAD_RMS) { lastVoice = now; if (!started) { started = true; t0 = now; resetIdle(); } }
+    if (started) chunks.push(d); else { chunks.push(d); if (chunks.length > 2) chunks.shift(); }   // 話し始める前の少しも残す
+    if (started && (now - lastVoice > VAD_END_MS || now - t0 > SPEECH_MAX_MS)) finish();
+  };
+  src.connect(node); node.connect(actx.destination);   // ScriptProcessor は出力に繋がないと動かない（出力は無音）
+  const finish = async () => {
+    const wav = toWav(chunks, actx.sampleRate); chunks = [];
+    close();
+    if (!talking || my !== gen) return;
+    label("考え中…");
+    ctl = new AbortController();
+    try {
+      const res = await fetch("/transcribe", { method: "POST", signal: ctl.signal, headers: { "Content-Type": "audio/wav", "x-token": $("tok").value }, body: wav });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(res.status === 401 ? "合言葉が違うか、ロックされています" : r.error || "文字起こしに失敗しました");
+      if (!talking || my !== gen) return;
+      const text = String(r.text || "").trim();
+      if (!text) return listen();   // 無音・雑音だけだった
+      ask(text);
+    } catch (err) {
+      if (!talking || my !== gen) return;
+      log("エラー", err.name === "TypeError" ? "サーバーに届きません" : err.message);
+      stopTalking();
+    }
+  };
+};
+const sttStop = () => { rec?.abort(); sttStopFn?.(); };
+
 // 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
 let talking = false;
 const label = (t) => {
@@ -243,6 +339,7 @@ const label = (t) => {
 };
 const listen = () => {
   if (!talking || busy) return;
+  if (useServer()) return void serverListen();
   try { rec.start(); label("聞いてます…(タップで終了)"); } catch {}
 };
 // 無言が10分続いたら自動で会話を終了する(発話するたびにタイマーをリセット)
@@ -256,7 +353,7 @@ let gen = 0, ctl = null;   // 会話の世代と進行中リクエスト(終了�
 const stopTalking = () => {
   gen++; ctl?.abort(); ctl = null; stopBeep();
   talking = false; setBusy(false); clearTimeout(idleTimer);
-  rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
+  sttStop(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
 };
 // 考え中の無音が不安にならないよう、回答が来るまで5秒ごとに小さな音を鳴らす
 let actx = null, beepTimer = null;
@@ -282,8 +379,8 @@ const startBeep = () => { stopBeep(); beep(); beepTimer = setInterval(beep, 5000
 const stopBeep = () => { clearInterval(beepTimer); beepTimer = null; };
 label("🎤 会話を始める");
 $("btn").onclick = () => {
-  if (!rec) return;
   if (talking) return stopTalking();
+  if (!rec && !useServer()) return log("エラー", "このブラウザは音声認識に対応していません（サーバーの音声認識も未設定です）");
   if (!$("repo").value) return log("エラー", "先に合言葉を入れて「接続」し、リポジトリを選んでください");
   actx ??= new (window.AudioContext || window.webkitAudioContext)();
   actx.resume?.();
@@ -301,13 +398,18 @@ if (rec) {
   rec.onerror = (e) => {
     if (REC_ERRORS[e.error]) { log("エラー", REC_ERRORS[e.error]); stopTalking(); }
   };
-  rec.onresult = async (e) => {
+  rec.onresult = (e) => {
     const r = e.results[e.resultIndex];
-    if (busy || !r.isFinal) return;
-    const text = r[0].transcript;
+    if (busy || !r.isFinal || useServer()) return;
+    ask(r[0].transcript);
+  };
+}
+// 質問を送って、回答を読み上げる（ブラウザ認識・サーバー認識のどちらからも呼ばれる）
+const ask = async (text) => {
+  {
     const my_agent = agent, my_repo = curRepo();   // 質問は開始時のAI・リポジトリで扱い、履歴もそこに残す
     const log = (who, s) => globalLog(who, s, my_agent, my_repo);
-    setBusy(true); rec.stop();   // 回答中はマイクを閉じる
+    setBusy(true); rec?.stop();   // 回答中はマイクを閉じる（サーバー認識は聞き終えた時点で閉じている）
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     resetIdle();
     log("あなた", text); label("考え中…"); startBeep();
@@ -398,6 +500,6 @@ if (rec) {
       speak(rest); rest = ""; push(m + "。");   // 画面を見ていなくても分かるよう、読み上げる
       finished = true; finish();
     }
-  };
-}
+  }
+};
 </script>
