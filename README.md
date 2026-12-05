@@ -20,7 +20,7 @@
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
 | `TASKS.md` | 旧タスク管理表の完了履歴（現在のタスクは GitHub Issues） |
 | `CONTRIBUTING.md` | 開発への参加方法（ブランチ・コミット・PR） |
-| `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期） |
+| `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期）と `voice-update.timer`（agy / claude の毎日の更新） |
 | `setup.sh` / `deploy.sh` / `serve-ca.sh` | 初期構築・更新反映・証明書配布 |
 | `setup-openjtalk.sh` / `setup-voicevox.sh` | サーバー側の音声合成の導入 |
 | `setup-whisper.sh` | サーバー側の音声認識（whisper.cpp）の導入。音声を LAN の外へ出さないために使う |
@@ -28,6 +28,8 @@
 ## セキュリティ方針
 
 - 専用ユーザー `voicebot` で動かし、`/home/voicebot` は `700`。
+- サービスにはホームのうち必要なディレクトリだけを見せ、`agy` / `claude` の本体は読み取り専用にします。更新は `voice-update.timer` が毎日行います。
+- `voicebot` で `claude` にログインするときは `CLAUDE_CONFIG_DIR=/home/voicebot/.claude` を指定します。旧版から更新する場合は `setup.sh` を再実行してください。
 - クローンは push 禁止（`no_push`）、公開リポジトリは HTTPS（鍵なし）、非公開リポジトリはリポジトリごとの読み取り専用 deploy key（SSH）で接続する（トークンは使わない）。
 - `.env` や `secrets/` は agy にも `repo-history` にも見せない。
 - ファイアウォール（ufw）は LAN の範囲だけに 8443 を開ける。
@@ -104,7 +106,8 @@ node --test server/stt.browser.test.ts  # 画面の通しテスト（音声認�
 ```bash
 sudo systemctl status voicebot
 journalctl -u voicebot -f
-sudo systemctl list-timers voice-sync.timer
+sudo systemctl list-timers voice-sync.timer voice-update.timer
+journalctl -u voice-update -n 20      # agy / claude の更新結果
 sudo grep TOKEN= /etc/voicebot.env     # 合言葉の確認
 ```
 

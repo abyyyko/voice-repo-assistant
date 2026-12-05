@@ -2,3 +2,15 @@
 Type=oneshot
 User=voicebot
 ExecStart=/bin/bash -c 'for d in /home/voicebot/repos/*/; do git -C "$d" fetch origin && git -C "$d" reset --hard @{u}; done'
+Environment=GIT_CONFIG_GLOBAL=/dev/null
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/voicebot/repos
+# 公開リポジトリだけの構成でも setup.sh が ~/.ssh を作る
+BindReadOnlyPaths=/home/voicebot/.ssh
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+UMask=0077
