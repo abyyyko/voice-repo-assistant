@@ -20,7 +20,7 @@
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
 | `TASKS.md` | 旧タスク管理表の完了履歴（現在のタスクは GitHub Issues） |
 | `CONTRIBUTING.md` | 開発への参加方法（ブランチ・コミット・PR） |
-| `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期） |
+| `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期）と `voice-update.timer`（agy / claude の毎日の更新） |
 | `setup.sh` / `deploy.sh` / `serve-ca.sh` | 初期構築・更新反映・証明書配布 |
 | `setup-openjtalk.sh` / `setup-voicevox.sh` | サーバー側の音声合成の導入 |
 | `setup-whisper.sh` | サーバー側の音声認識（whisper.cpp）の導入。音声を LAN の外へ出さないために使う |
@@ -28,6 +28,8 @@
 ## セキュリティ方針
 
 - 専用ユーザー `voicebot` で動かし、`/home/voicebot` は `700`。
+- サービスにはホームのうち必要なディレクトリだけを見せ、`agy` / `claude` の本体は読み取り専用にします。更新は `voice-update.timer` が毎日行います。
+- `voicebot` で `claude` にログインするときは `sudo -iu voicebot env CLAUDE_CONFIG_DIR=/home/voicebot/.claude claude` を実行します（指定しないと、サービスが読まない場所に保存されます）。旧版から更新する場合は `setup.sh` を再実行してください。
 - クローンは push 禁止（`no_push`）、公開リポジトリは HTTPS（鍵なし）、非公開リポジトリはリポジトリごとの読み取り専用 deploy key（SSH）で接続する（トークンは使わない）。
 - `.env` や `secrets/` は agy にも `repo-history` にも見せない。
 - ファイアウォール（ufw）は LAN の範囲だけに 8443 を開ける。
@@ -38,7 +40,7 @@
 - **⚠ 既定のブラウザ音声認識は、音声が LAN の外へ出る可能性があります**（[#12](https://github.com/abyyyko/voice-repo-assistant/issues/12)）。ブラウザの Web Speech API を使うと、Chrome などは録音音声をベンダーのクラウド音声認識サーバーへ送信します。発話内容（質問に含めた非公開コードの話など）が外部に送られ得るため、機密性の高い内容は話さないでください。**対策として、サーバー側のローカル音声認識（whisper.cpp）を用意しています**。`./setup-whisper.sh` で導入すると、画面の ⚙「音声の聞き取り」で「このサーバー（LAN内）」を選べ（導入済みなら既定）、音声は LAN 内のサーバーだけで文字起こしされます。方式は画面に常に表示されます。
 - **⚠ 読み上げで回答の文章が外へ出る可能性があります**（[#24](https://github.com/abyyyko/voice-repo-assistant/issues/24)）。回答には非公開コードの内容が含まれ得るため、読み上げには端末内の日本語音声（`localService`）を使います。無い場合は読み上げず文字だけ表示します。読み上げの有無は ⚙「回答の読み上げ」でいつでも選べます（端末内の音声が無い端末で「読み上げる」を選ぶと、ネット合成の音声へ文章が送られ得ます）。使っている音声は ⚙ に表示されます。ただし `localService` はブラウザの自己申告で、Android などでは実態と合わなかったり、音声の指定が無視されたりする可能性があり、完全には防げません。**確実に LAN 内で読み上げるには、サーバー側の音声合成を使います**。`./setup-openjtalk.sh`（軽量・機械的な声）や `./setup-voicevox.sh`（自然な声・Docker で約 2GB、CPU とメモリを多く使う）で導入すると、⚙ で選べます。VOICEVOX は[利用規約](https://voicevox.hiroshiba.jp/)に従いクレジット表記（既定は `VOICEVOX:ずんだもん`）が必要です。VOICEVOX のコンテナは外向きの通信を遮断していません。
 - **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。
-- **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可しています。さらに systemd でリポジトリを読み取り専用・`~/.ssh` を不可視にし、合言葉は agy へ渡さず、agy の認証情報と TLS 秘密鍵の読み取りも拒否していますが、完全な防御ではありません。
+- **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可しています。さらに systemd でリポジトリを読み取り専用・`~/.ssh` を不可視にし、合言葉は agy へ渡さず、agy と claude の認証情報と TLS 秘密鍵の読み取りも拒否していますが、完全な防御ではありません。
 - **非公開リポジトリの deploy key は必ず読み取り専用で登録**してください（「Allow write access」を付けない）。鍵はリポジトリごとに別で、`/home/voicebot/.ssh/` に置かれます（パスフレーズなし・権限 600）。侵害されても、その1リポジトリの読み取りしかできません。クローンは `no_push` でも二重に push を禁止しています。
 - agy と `repo-history` から隠す機密ファイルは、`.env*`、`secrets/` 配下、`*.pem` `*.key` `*.p12` `*.pfx`、秘密鍵（`id_rsa` `id_dsa` `id_ecdsa` `id_ed25519`）、`.npmrc` `.netrc` `.pgpass` `.htpasswd` `.git-credentials` `credentials.json` です（深さ 32 まで。シンボリックリンクは指す先の種類で扱います）。`repo-history` はリポジトリのルートでしか実行できません。これ以外の名前の機密ファイルは守れないので、リポジトリに置かないでください。
 - 待ち受けは `LAN_IP` のアドレスだけです。全レスポンスにセキュリティヘッダを付け、画面には CSP を付けて外部読み込みを遮断します。
@@ -104,7 +106,8 @@ node --test server/stt.browser.test.ts  # 画面の通しテスト（音声認�
 ```bash
 sudo systemctl status voicebot
 journalctl -u voicebot -f
-sudo systemctl list-timers voice-sync.timer
+sudo systemctl list-timers voice-sync.timer voice-update.timer
+journalctl -u voice-update -n 20      # agy / claude の更新結果
 sudo grep TOKEN= /etc/voicebot.env     # 合言葉の確認
 ```
 

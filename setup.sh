@@ -54,6 +54,14 @@ id voicebot >/dev/null 2>&1 || sudo useradd -m -s /bin/bash voicebot
 sudo chmod 700 /home/voicebot
 sudo install -d -o voicebot -g voicebot -m 700 /home/voicebot/server /home/voicebot/repos
 sudo install -o voicebot -g voicebot -m 600 "$HERE/server/server.ts" "$HERE/server/index.html" /home/voicebot/server/
+# systemd がサービスに見せるディレクトリ（無いと起動に失敗する）。親も voicebot 所有にするため順に並べる
+for d in .ssh .claude .gemini .config .config/antigravity .cache .local .local/bin .local/state; do
+  sudo test -d "/home/voicebot/$d" || sudo install -d -o voicebot -g voicebot -m 700 "/home/voicebot/$d"
+done
+# 旧版からの移行: claude の設定ファイルを CLAUDE_CONFIG_DIR へコピーする
+if sudo test -f /home/voicebot/.claude.json && ! sudo test -f /home/voicebot/.claude/.claude.json; then
+  sudo cp -p /home/voicebot/.claude.json /home/voicebot/.claude/.claude.json
+fi
 # 履歴調査ラッパーは root 所有（voicebot が書き換えられないように）
 sudo install -o root -g root -m 755 "$HERE/server/repo-history" /usr/local/bin/repo-history
 
@@ -175,9 +183,9 @@ if ! sudo grep -q '^LAN_IP=.' /etc/voicebot.env; then
 fi
 
 # --- systemd: 同期タイマー + サーバー常駐 ---
-sudo install -m 644 "$HERE"/systemd/voice-sync.service "$HERE"/systemd/voice-sync.timer "$HERE"/systemd/voicebot.service /etc/systemd/system/
+sudo install -m 644 "$HERE"/systemd/voice-sync.service "$HERE"/systemd/voice-sync.timer "$HERE"/systemd/voicebot.service "$HERE"/systemd/voice-update.service "$HERE"/systemd/voice-update.timer /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now voice-sync.timer voicebot.service
+sudo systemctl enable --now voice-sync.timer voice-update.timer voicebot.service
 sudo systemctl restart voicebot.service  # 再実行時も、新しい LAN_IP・証明書・コードを反映する
 
 # --- ファイアウォール ---
