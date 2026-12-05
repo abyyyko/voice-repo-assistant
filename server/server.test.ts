@@ -83,6 +83,9 @@ const wavOf = (n = 3200) => Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4),
 const setMode = (m: string) => fs.writeFileSync(MODE, m);
 const argsLog = () => (fs.existsSync(ARGS_LOG) ? fs.readFileSync(ARGS_LOG, "utf8") : "");
 
+// agy / claude の両方に読み取り拒否を渡す、ホーム配下の認証情報
+const HOST_SECRETS = [".claude/.credentials.json", ".claude/.claude.json", ".claude.json", ".gemini/antigravity-cli/antigravity-oauth-token"];
+
 // --- サーバー起動 ---
 let nextPort = 20000 + Math.floor(Math.random() * 20000);
 const procs: ChildProcess[] = [];
@@ -244,6 +247,7 @@ test("agy には書き込み拒否と機密ファイルの読み取り拒否が�
   assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", "Secrets", "k2.txt")})`));  // リンク先の中身も隠す
   // リポジトリ外の秘密（agy の認証情報・TLS 秘密鍵）も隠し、合言葉は agy の環境変数に渡さない
   assert.ok(log.includes(`read_file(${path.join(os.homedir(), ".gemini", "oauth_creds.json")})`));
+  for (const p of HOST_SECRETS) assert.ok(log.includes(`read_file(${path.join(os.homedir(), p)})`), p);
   assert.match(log, /read_file\([^)]*key\.pem\)/);
   assert.doesNotMatch(log, /TOKEN_LEAKED/);
 });
@@ -328,7 +332,7 @@ test("agent=claude で claude が呼ばれ、同じ形式でストリームが�
   assert.match(log, /--permission-mode dontAsk/);
   assert.ok(log.includes(`Bash(/usr/local/bin/repo-history *)`));
   assert.ok(log.includes(`Read(/${path.join(REPOS, "alpha", ".env")})`));
-  assert.ok(log.includes(`Read(/${path.join(os.homedir(), ".claude", ".credentials.json")})`));
+  for (const p of HOST_SECRETS) assert.ok(log.includes(`Read(/${path.join(os.homedir(), p)})`), p);
   assert.match(log, /--tools Read,Grep,Glob,Bash/);
   assert.doesNotMatch(log, /TOKEN_LEAKED/);
 });

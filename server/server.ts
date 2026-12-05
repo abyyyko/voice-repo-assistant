@@ -143,14 +143,23 @@ function findSecrets(dir: string, inSecrets = false, depth = 0): string[] {
   return out;
 }
 
-// agy に読ませたくない、リポジトリ外の秘密（deploy key・agy の OAuth 認証情報・TLS 秘密鍵）
+// エージェントに読ませたくない、リポジトリ外の秘密（deploy key・agy と claude の認証情報・TLS 秘密鍵）。
+// agy / claude のどちらにも同じ一覧を渡す。agy の deny は完全一致なので、ディレクトリは中のファイルを列挙する
 function hostSecrets(): string[] {
   const home = os.homedir(), out = [
     path.join(home, ".git-credentials"),  // 旧方式の GH_TOKEN
     path.join(home, ".gemini", "oauth_creds.json"),
+    path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+    path.join(home, ".claude", ".credentials.json"),
+    path.join(home, ".claude.json"),
+    path.join(home, ".claude", ".claude.json"),  // CLAUDE_CONFIG_DIR を指定した場合の置き場所
     path.resolve("key.pem"), path.resolve("cert.pem"),
   ];
-  try { for (const f of fs.readdirSync(path.join(home, ".ssh"))) out.push(path.join(home, ".ssh", f)); } catch { /* .ssh が無ければ何もしない */ }
+  // 中身のファイル名が固定でないディレクトリは、その時点のファイルをすべて対象にする
+  for (const d of [[".ssh"], [".config", "antigravity"], [".claude", "backups"]]) {
+    const dir = path.join(home, ...d);
+    try { for (const f of fs.readdirSync(dir)) out.push(path.join(dir, f)); } catch { /* 無ければ何もしない */ }
+  }
   return out;
 }
 
@@ -214,7 +223,7 @@ const AGENTS: Record<string, Agent> = {
       "--permission-mode", "dontAsk",
       "--allowedTools", "Read", "Grep", "Glob", `Bash(${REPO_HISTORY} *)`,
       // Read(//絶対パス) の deny は Grep / Glob の結果にも効く
-      "--disallowedTools", ...[...hostSecrets(), path.join(os.homedir(), ".claude", ".credentials.json"), ...findSecrets(cwd)].map((f) => `Read(/${f})`),
+      "--disallowedTools", ...[...hostSecrets(), ...findSecrets(cwd)].map((f) => `Read(/${f})`),
       // リポジトリ内の .claude/ 設定や MCP を読み込まない（信頼できない内容に従わないため）
       "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands",
       ...(sid ? ["--resume", sid] : []),
