@@ -31,6 +31,8 @@ node --test server/server.test.ts  # server.ts の結合テスト（依存は op
 node --test server/stt.browser.test.ts  # 画面の通しテスト（音声認識・読み上げ。headless Chrome が無ければスキップ）
 ```
 
+PR と main への push では GitHub Actions（`.github/workflows/ci.yml`）が同じ 2 つのテストを自動実行します。
+
 ## 変更時の注意
 
 - コードのコメントは日本語で書く。
