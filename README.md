@@ -29,7 +29,7 @@
 
 - 専用ユーザー `voicebot` で動かし、`/home/voicebot` は `700`。
 - サービスにはホームのうち必要なディレクトリだけを見せ、`agy` / `claude` の本体は読み取り専用にします。更新は `voice-update.timer` が毎日行います。
-- `voicebot` で `claude` にログインするときは `CLAUDE_CONFIG_DIR=/home/voicebot/.claude` を指定します。旧版から更新する場合は `setup.sh` を再実行してください。
+- `voicebot` で `claude` にログインするときは `sudo -iu voicebot env CLAUDE_CONFIG_DIR=/home/voicebot/.claude claude` を実行します（指定しないと、サービスが読まない場所に保存されます）。旧版から更新する場合は `setup.sh` を再実行してください。
 - クローンは push 禁止（`no_push`）、公開リポジトリは HTTPS（鍵なし）、非公開リポジトリはリポジトリごとの読み取り専用 deploy key（SSH）で接続する（トークンは使わない）。
 - `.env` や `secrets/` は agy にも `repo-history` にも見せない。
 - ファイアウォール（ufw）は LAN の範囲だけに 8443 を開ける。
