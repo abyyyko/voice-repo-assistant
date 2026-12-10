@@ -1,11 +1,12 @@
 # voicebot
 
-スマホのブラウザから音声で質問すると、サーバー上の AI（`agy` または `claude`。画面上部のボタンで切り替え）が GitHub リポジトリの内容を読んで、音声で答えてくれる LAN 内向けのボットです。
+スマホのブラウザから音声で質問すると、サーバー上の AI（`agy` または `claude`。画面上部のボタンで切り替え）が GitHub リポジトリの内容を読んで、音声で答えてくれる LAN 内向けのボットです。外出先からは [Tailscale 経由](#tailscale-経由で使う)でも使えます。
 
 ## 構成
 
 ```
 スマホ(ブラウザ) ──HTTPS:8443──> server/server.ts (Node) ──> agy ──> /home/voicebot/repos/*
+スマホ(Tailscale) ──HTTPS:443──> tailscale serve ──┘（同じサーバー内で中継）
 ```
 
 詳細な図は [docs/architecture.md](docs/architecture.md) を参照。
@@ -23,6 +24,7 @@
 | `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期）と `voice-update.timer`（agy / claude の毎日の更新） |
 | `setup.sh` / `deploy.sh` / `serve-ca.sh` | 初期構築・更新反映・証明書配布 |
 | `setup-openjtalk.sh` / `setup-voicevox.sh` | サーバー側の音声合成の導入 |
+| `setup-tailscale.sh` | Tailscale の導入と `tailscale serve` による中継（外出先から使うとき） |
 | `setup-whisper.sh` | サーバー側の音声認識（whisper.cpp）の導入。音声を LAN の外へ出さないために使う |
 
 ## セキュリティ方針
@@ -39,7 +41,7 @@
 
 - **⚠ 既定のブラウザ音声認識は、音声が LAN の外へ出る可能性があります**（[#12](https://github.com/abyyyko/voice-repo-assistant/issues/12)）。ブラウザの Web Speech API を使うと、Chrome などは録音音声をベンダーのクラウド音声認識サーバーへ送信します。発話内容（質問に含めた非公開コードの話など）が外部に送られ得るため、機密性の高い内容は話さないでください。**対策として、サーバー側のローカル音声認識（whisper.cpp）を用意しています**。`./setup-whisper.sh` で導入すると、画面の ⚙「音声の聞き取り」で「このサーバー（LAN内）」を選べ（導入済みなら既定）、音声は LAN 内のサーバーだけで文字起こしされます。方式は画面に常に表示されます。
 - **⚠ 読み上げで回答の文章が外へ出る可能性があります**（[#24](https://github.com/abyyyko/voice-repo-assistant/issues/24)）。回答には非公開コードの内容が含まれ得るため、読み上げには端末内の日本語音声（`localService`）を使います。無い場合は読み上げず文字だけ表示します。読み上げの有無は ⚙「回答の読み上げ」でいつでも選べます（端末内の音声が無い端末で「読み上げる」を選ぶと、ネット合成の音声へ文章が送られ得ます）。使っている音声は ⚙ に表示されます。ただし `localService` はブラウザの自己申告で、Android などでは実態と合わなかったり、音声の指定が無視されたりする可能性があり、完全には防げません。**確実に LAN 内で読み上げるには、サーバー側の音声合成を使います**。`./setup-openjtalk.sh`（軽量・機械的な声）や `./setup-voicevox.sh`（自然な声・Docker で約 2GB、CPU とメモリを多く使う）で導入すると、⚙ で選べます。VOICEVOX は[利用規約](https://voicevox.hiroshiba.jp/)に従いクレジット表記（既定は `VOICEVOX:ずんだもん`）が必要です。VOICEVOX のコンテナは外向きの通信を遮断していません。
-- **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。
+- **LAN 内専用**。インターネットへ公開しないでください（認証は単一の合言葉のみ。失敗 5 回で IP ごとに 15 分ロック）。外出先から使うときは、tailnet 内だけに開く [Tailscale 経由](#tailscale-経由で使う)にしてください（`tailscale funnel` は使わない）。
 - **信頼できるリポジトリだけを指定**してください。リポジトリ内のファイルに悪意ある指示が書かれていると、agy がそれに従う（プロンプトインジェクション）恐れがあります。書き込みは全面拒否し、シェルは `repo-history` のみ許可しています。さらに systemd でリポジトリを読み取り専用・`~/.ssh` を不可視にし、合言葉は agy へ渡さず、agy と claude の認証情報と TLS 秘密鍵の読み取りも拒否していますが、完全な防御ではありません。
 - **非公開リポジトリの deploy key は必ず読み取り専用で登録**してください（「Allow write access」を付けない）。鍵はリポジトリごとに別で、`/home/voicebot/.ssh/` に置かれます（パスフレーズなし・権限 600）。侵害されても、その1リポジトリの読み取りしかできません。クローンは `no_push` でも二重に push を禁止しています。
 - agy と `repo-history` から隠す機密ファイルは、`.env*`、`secrets/` 配下、`*.pem` `*.key` `*.p12` `*.pfx`、秘密鍵（`id_rsa` `id_dsa` `id_ecdsa` `id_ed25519`）、`.npmrc` `.netrc` `.pgpass` `.htpasswd` `.git-credentials` `credentials.json` です（深さ 32 まで。シンボリックリンクは指す先の種類で扱います）。`repo-history` はリポジトリのルートでしか実行できません。これ以外の名前の機密ファイルは守れないので、リポジトリに置かないでください。
@@ -69,6 +71,28 @@ REPOS="you/a you/b" ./setup.sh
 
 最後に表示される URL でスマホにルート証明書（`rootCA.crt`）を入れて信頼設定し、`https://<サーバーのIP>:8443` を開いて合言葉を入力します。
 
+### Tailscale 経由で使う
+
+外出先から使うときは、サーバーとスマホを同じ tailnet に入れ、`setup.sh` の後に次を実行します。
+
+```bash
+./setup-tailscale.sh
+```
+
+Tailscale の導入（公式 apt リポジトリ）、`tailscale up`（未ログインなら表示される URL で承認）、`tailscale serve --bg --https=443 https+insecure://<LAN_IP>:8443` による中継を行います。funnel（インターネット公開）が有効なら中断します。止めるときは `sudo tailscale serve --https=443 off` です。スマホは Tailscale アプリで同じ tailnet に入り、表示される `https://<マシン名>.<tailnet名>.ts.net` を開きます。origin が変わるので、合言葉は最初に一度入力し直します。`LAN_IP` や `PORT` を変えたら再実行してください。
+
+- **事前に管理画面で MagicDNS と HTTPS 証明書を有効にします**（DNS の設定。無効だと `tailscale serve` が有効化を求めて止まります）。
+- **証明書とマシン名**: 証明書は Tailscale が Let's Encrypt で `<マシン名>.<tailnet名>.ts.net` に対して発行するので、スマホに mkcert のルート証明書を入れなくても警告は出ません（更新も自動）。ただし発行した名前は Certificate Transparency の公開ログに載り、誰でも検索でき、**後から消せません**。氏名・住所・組織名など人や場所が分かる語がマシン名（既定は OS のホスト名）や tailnet 名に入っていないか、`setup-tailscale.sh` を実行する前に確かめてください（スクリプトも発行前に名前を表示して確認します）。マシン名は管理画面か `sudo tailscale set --hostname=<名前>` で変えられます。IP アドレスや画面の中身は載りません。
+- **届く範囲は tailnet 全体**です。tailnet に他人の端末を共有・招待している場合は、ACL でサーバーの 443 へ届く端末を絞ってください。tailnet 内でも合言葉は必要です。
+- 中継はサーバー内で `LAN_IP:8443` へつなぐため、サーバーから見た接続元は全員 `LAN_IP` になります。合言葉を 5 回間違えると、Tailscale 経由の全端末がまとめて 15 分ロックされます（LAN の他の端末からの接続は別扱い）。古い合言葉を保存したままの端末があると巻き込まれるので、合言葉を変えたら各端末で入れ直してください。
+
+**自宅でも Tailscale 経由にする場合（LAN 側を外せるか）**: 全端末が Tailscale 経由で使うなら、次の 2 つは外せます。
+
+- LAN へのポート開放: 中継はサーバー内の通信（ループバック `lo` 経由）で、ufw は既定で `lo` を許可しているため、8443 の許可が無くても届きます。`sudo ufw status numbered` で `8443` の行を確認し、`sudo ufw delete <番号>` で消してかまいません（`setup.sh` を再実行すると再び開くので、その後にもう一度消します）。ただし ufw が有効（`Status: active`、受信は既定で拒否）でなければ、消しても LAN から届きます。`server.ts` は `LAN_IP` で待ち受けたままだからです。
+- スマホへのルート証明書の配布（`serve-ca.sh` やセットアップ最後の `:8000` 配信）: 不要です。入れてある証明書は端末の設定から削除できます。
+
+今の構成では、サーバー上の mkcert は外せません。`server.ts` は `LAN_IP` で HTTPS（`key.pem` / `cert.pem`）だけを待ち受け、`tailscale serve` はそこへ中継するためです。中継先の証明書は検証しないので、mkcert の代わりに自己署名証明書でも動きます。さらに `127.0.0.1` で待ち受けるようにすれば、LAN への露出もなくせます。ただし LAN から直接使う構成と両立させるには `server.ts` と `setup.sh` を変える必要があるので、今回は手順の案内にとどめます。
+
 主な環境変数（`/etc/voicebot.env` など）:
 
 | 変数 | 既定値 | 内容 |
@@ -91,7 +115,7 @@ REPOS="you/a you/b" ./setup.sh
 ```bash
 ./deploy.sh            # 配信用コピーを更新。server.ts が変わったときだけ再起動
 ./deploy.sh --restart  # 強制的に再起動
-./serve-ca.sh          # 証明書を別のスマホへ配るとき
+./serve-ca.sh          # 証明書を別のスマホへ配るとき（Tailscale 経由だけで使う端末には不要）
 bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
 node --test server/stt.browser.test.ts  # 画面の通しテスト（音声認識・読み上げ。headless Chrome）
@@ -108,6 +132,7 @@ sudo systemctl status voicebot
 journalctl -u voicebot -f
 sudo systemctl list-timers voice-sync.timer voice-update.timer
 journalctl -u voice-update -n 20      # agy / claude の更新結果
+sudo tailscale serve status            # Tailscale の中継先（使う場合）
 sudo grep TOKEN= /etc/voicebot.env     # 合言葉の確認
 ```
 
