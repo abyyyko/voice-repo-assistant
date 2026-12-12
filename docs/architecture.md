@@ -22,7 +22,11 @@ flowchart LR
   REPOS[("/home/voicebot/repos/*<br/>push 禁止・読み取り専用 deploy key")]
   TIMER["voice-sync.timer<br/>10分ごと fetch + reset --hard"]
 
-  SR -- "POST /ask + x-token" --> EP
+  TS["tailscale serve (同じサーバー)<br/>https://マシン名.tailnet名.ts.net :443<br/>tailnet 内のみ ・ Let's Encrypt 証明書"]
+
+  SR -- "POST /ask + x-token<br/>(LAN から直接 :8443)" --> EP
+  SR -. "外出先 (tailnet)" .-> TS
+  TS -- "https+insecure://LAN_IP:8443" --> EP
   GUARD -- "spawn" --> AGY
   AGY -- "stream-json" --> GUARD
   GUARD -- "NDJSON: progress / delta / done / error" --> TTS
@@ -34,4 +38,4 @@ flowchart LR
 
 - 起動するエージェントは UI で `agy` / `claude` から選ぶ（`/ask` の `agent`）。どちらも読み取りと `repo-history` だけを許可し、会話はエージェント×リポジトリごとに保持する。
 - agy はファイルを直接読めるが、git 履歴は読み取り専用ラッパー `repo-history` 経由でしか調べられない。
-- 全体は専用ユーザー `voicebot` で動き、LAN 内の ufw 許可範囲からのみ到達できる。
+- 全体は専用ユーザー `voicebot` で動き、LAN 内の ufw 許可範囲と、`tailscale serve` の中継（tailnet 内のみ。サーバー内で `LAN_IP:8443` へつなぐ）からのみ到達できる。
