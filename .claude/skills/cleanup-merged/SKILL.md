@@ -17,6 +17,7 @@ PR のマージを確認したら（ユーザーの報告、または `gh pr vie
 5. ローカルブランチを削除する: `git branch -D <branch>`（squash merge なので `-d` は使えない）。
 6. リモートブランチが残っていれば `git push origin --delete <branch>`。
 7. `git fetch --prune` と `git worktree prune` を実行し、`git worktree list` と `git branch -a` で状態を報告する。
+8. メインのチェックアウトの親ディレクトリ（例: `~/repository`）へ `cd` で戻り、`pwd` で確認する。
 
 ## 注意
 
