@@ -17,6 +17,7 @@
 | `server/index.html` | スマホ用の画面。音声認識・読み上げ・`version:` 表示を含む |
 | `server/repo-history` | agy に許可する読み取り専用の git 履歴ラッパー（root 所有で配置） |
 | `server/stt.browser.test.ts` | 画面の通しテスト（headless Chrome）。サーバー音声認識（偽マイクで VAD → /transcribe → 質問）と、読み上げ音声の選び方を確認する |
+| `server/undo.browser.test.ts` | 画面の「新しい話題」の取り消しと確定の順序を headless Chrome で確認するテスト（Chrome が無ければスキップ） |
 | `server/repo-history.test.sh` | `repo-history` の単体テスト |
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
 | `server/idle.browser.test.ts` | 画面の「無言で自動終了」を headless Chrome で確認するテスト（`?idle=ミリ秒` で待ち時間を縮める。Chrome が無ければスキップ） |
@@ -121,6 +122,7 @@ bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
 node --test server/idle.browser.test.ts  # 画面の自動終了（headless Chrome）
 node --test server/stt.browser.test.ts  # 画面の通しテスト（音声認識・読み上げ。headless Chrome）
+node --test server/undo.browser.test.ts  # 「新しい話題」の取り消し（headless Chrome）
 ```
 
 - 画面のテーマは既定でシステム設定（ライト/ダーク）に従い、⚙ の「テーマ」で固定もできます（端末に保存）。配色は `index.html` の CSS 変数だけで決めています。

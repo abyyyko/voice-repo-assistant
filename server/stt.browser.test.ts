@@ -14,7 +14,7 @@ const CHROME = ["google-chrome", "chromium", "chromium-browser"].find((b) => spa
 const TOKEN = "stt-test-token-0123456789";
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "voicebot-stt-"));
 const procs: ChildProcess[] = [];
-after(() => { for (const p of procs) p.kill("SIGKILL"); fs.rmSync(ROOT, { recursive: true, force: true }); });
+after(() => { for (const p of procs) p.kill("SIGKILL"); fs.rmSync(ROOT, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 // 偽マイク用の WAV: 1.5 秒の 440Hz の音 + 3 秒の無音（16kHz モノラル 16bit）
 function fakeMic(file: string) {
@@ -85,12 +85,16 @@ const skip = !CHROME && "Chrome が無いためスキップ";
 const LOG = `document.getElementById("log").textContent`;
 
 test("サーバー認識: 話すと /transcribe で文字起こしされ、質問として送られる", { skip }, async () => {
-  const { evalJs, close } = await openPage("stt");
+  const { evalJs, close } = await openPage("stt", `
+    const realFetch = window.fetch;
+    window.fetch = (url, o) => { if (url === "/transcribe") window.resetDisabled = document.getElementById("reset").disabled; return realFetch(url, o); };
+  `);
   for (let i = 0; i < 50 && !/だけで文字起こし/.test(await evalJs(`document.getElementById("privacy").textContent`) ?? ""); i++) await new Promise((r) => setTimeout(r, 100));
   assert.match(await evalJs(`document.getElementById("privacy").textContent`), /このサーバー（LAN 内）だけで文字起こし/, "サーバー認識が既定になり、外へ出ない旨が出る");
 
   await evalJs(`document.getElementById("btn").click()`);
   assert.match(await waitFor(evalJs, LOG, /これはテストです/), /これはテストです/, "文字起こし結果が質問として表示される");
+  assert.equal(await evalJs(`window.resetDisabled`), true, "文字起こし中は「新しい話題」を押せない");
   close();
 });
 
