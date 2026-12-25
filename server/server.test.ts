@@ -3,6 +3,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import https from "node:https";
+import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -67,8 +68,23 @@ case "$(cat "${MODE}")" in
   *)      echo "boom" >&2; exit 1 ;;
 esac
 `, { mode: 0o755 });
+// ダミー whisper-cli。引数を記録し、MODE が blank なら無音扱い、fail なら失敗、それ以外は固定の文字起こしを返す
+fs.writeFileSync(path.join(BIN, "whisper-cli"), `#!/bin/bash
+printf 'WHISPER %s\\n' "$*" >> "${ARGS_LOG}"
+[ -n "\${TOKEN:-}" ] && echo "TOKEN_LEAKED" >> "${ARGS_LOG}"
+case "$(cat "${MODE}")" in
+  blank) echo " [BLANK_AUDIO]" ;;
+  fail)  echo boom >&2; exit 1 ;;
+  *)     echo " [_BEG_] こんにちは  世界" ;;
+esac
+`, { mode: 0o755 });
+// 最小の WAV（RIFF/WAVE ヘッダ + 無音の PCM）
+const wavOf = (n = 3200) => Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt "), Buffer.alloc(24), Buffer.alloc(n)]);
 const setMode = (m: string) => fs.writeFileSync(MODE, m);
 const argsLog = () => (fs.existsSync(ARGS_LOG) ? fs.readFileSync(ARGS_LOG, "utf8") : "");
+
+// agy / claude の両方に読み取り拒否を渡す、ホーム配下の認証情報
+const HOST_SECRETS = [".claude/.credentials.json", ".claude/.claude.json", ".claude.json", ".gemini/antigravity-cli/antigravity-oauth-token"];
 
 // --- サーバー起動 ---
 let nextPort = 20000 + Math.floor(Math.random() * 20000);
@@ -91,7 +107,7 @@ after(() => { for (const p of procs) p.kill("SIGKILL"); fs.rmSync(T, { recursive
 
 // --- HTTP ヘルパー ---
 type R = { status: number; body: string; events: any[]; headers: Record<string, any> };
-function req(port: number, method: string, url: string, opts: { token?: string; body?: string } = {}): Promise<R> {
+function req(port: number, method: string, url: string, opts: { token?: string; body?: string | Buffer } = {}): Promise<R> {
   return new Promise((resolve, reject) => {
     const r = https.request({ host: "127.0.0.1", port, method, path: url, rejectUnauthorized: false,
       headers: opts.token ? { "x-token": opts.token } : {} }, (res) => {
@@ -113,6 +129,13 @@ const ask = (port: number, repo = "alpha", text = "質問", agent?: string) =>
 test("GET / は合言葉なしで HTML を返し、キャッシュさせない", async () => {
   const port = await startServer();
   const r = await req(port, "GET", "/");
+  assert.equal(r.status, 200);
+  assert.match(r.body, /version:/);
+});
+
+test("GET /?クエリ付きでも HTML を返す（画面のテスト用パラメータ用）", async () => {
+  const port = await startServer();
+  const r = await req(port, "GET", "/?idle=1500");
   assert.equal(r.status, 200);
   assert.match(r.body, /version:/);
 });
@@ -231,6 +254,7 @@ test("agy には書き込み拒否と機密ファイルの読み取り拒否が�
   assert.ok(log.includes(`read_file(${path.join(REPOS, "alpha", "Secrets", "k2.txt")})`));  // リンク先の中身も隠す
   // リポジトリ外の秘密（agy の認証情報・TLS 秘密鍵）も隠し、合言葉は agy の環境変数に渡さない
   assert.ok(log.includes(`read_file(${path.join(os.homedir(), ".gemini", "oauth_creds.json")})`));
+  for (const p of HOST_SECRETS) assert.ok(log.includes(`read_file(${path.join(os.homedir(), p)})`), p);
   assert.match(log, /read_file\([^)]*key\.pem\)/);
   assert.doesNotMatch(log, /TOKEN_LEAKED/);
 });
@@ -315,7 +339,7 @@ test("agent=claude で claude が呼ばれ、同じ形式でストリームが�
   assert.match(log, /--permission-mode dontAsk/);
   assert.ok(log.includes(`Bash(/usr/local/bin/repo-history *)`));
   assert.ok(log.includes(`Read(/${path.join(REPOS, "alpha", ".env")})`));
-  assert.ok(log.includes(`Read(/${path.join(os.homedir(), ".claude", ".credentials.json")})`));
+  for (const p of HOST_SECRETS) assert.ok(log.includes(`Read(/${path.join(os.homedir(), p)})`), p);
   assert.match(log, /--tools Read,Grep,Glob,Bash/);
   assert.doesNotMatch(log, /TOKEN_LEAKED/);
 });
@@ -399,4 +423,92 @@ test("順番待ちの途中で切断した質問は、後続の邪魔をしな�
   stop();
   assert.equal((await pending).events.at(-1).done, true);
   assert.equal(argsLog().split("CALL ").filter((c) => c.includes("待つ質問")).length, 0, "諦めた質問は処理されない");
+});
+
+test("/config は whisper の有無を返し、未設定なら /transcribe は 501", async () => {
+  const port = await startServer();
+  assert.equal(JSON.parse((await req(port, "GET", "/config", { token: TOKEN })).body).whisper, false);
+  assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).status, 501);
+  const port2 = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
+  assert.equal(JSON.parse((await req(port2, "GET", "/config", { token: TOKEN })).body).whisper, true);
+});
+
+test("/transcribe は合言葉が必要で、WAV だけを受け付け、whisper の結果を整えて返す", async () => {
+  const port = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
+  setMode("ok");
+  fs.writeFileSync(ARGS_LOG, "");
+  assert.equal((await req(port, "POST", "/transcribe", { body: wavOf() })).status, 401);
+  assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: Buffer.from("not a wav file at all, just text".repeat(5)) })).status, 400);
+  const r = await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() });
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.body), { text: "こんにちは 世界" });   // [_BEG_] を除き空白を詰める
+  const log = argsLog();
+  assert.match(log, /WHISPER -m \/tmp\/dummy-model\.bin -f \S+in\.wav -l ja -nt -np/);
+  assert.doesNotMatch(log, /TOKEN_LEAKED/);
+  const wavPath = log.match(/-f (\S+)/)![1];
+  assert.equal(fs.existsSync(wavPath), false, "一時ファイルは処理後に消える");
+});
+
+test("/transcribe: 無音は空文字、失敗は 500、大きすぎる音声は 413", async () => {
+  const port = await startServer({ WHISPER_MODEL: "/tmp/dummy-model.bin" });
+  setMode("blank");
+  assert.deepEqual(JSON.parse((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).body), { text: "" });
+  setMode("fail");
+  assert.equal((await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf() })).status, 500);
+  const big = await req(port, "POST", "/transcribe", { token: TOKEN, body: wavOf(5_100_000) }).catch(() => ({ status: 413 }));
+  assert.equal(big.status, 413);
+});
+
+// --- 音声合成 ---
+const speak = (port: number, engine: string, text: unknown, token = TOKEN) =>
+  req(port, "POST", "/speak", { token, body: JSON.stringify({ engine, text }) });
+const config = async (port: number) => JSON.parse((await req(port, "GET", "/config", { token: TOKEN })).body);
+
+test("/speak: 未設定のエンジンは 501、合言葉が無ければ 401", async () => {
+  const port = await startServer();
+  assert.deepEqual((await config(port)).tts, []);
+  for (const e of ["openjtalk", "voicevox", "toString"]) assert.equal((await speak(port, e, "あ")).status, 501, e);
+  assert.equal((await speak(port, "openjtalk", "あ", "")).status, 401);
+});
+
+test("/speak openjtalk: 文章は標準入力で渡して WAV を返し、一時ファイルを残さない", async () => {
+  // ダミー open_jtalk。引数と標準入力を記録し、-ow の先へ WAV もどきを書く
+  fs.writeFileSync(path.join(BIN, "open_jtalk"), `#!/bin/bash
+printf 'JTALK %s\\n' "$*" >> "${ARGS_LOG}"
+[ -n "\${TOKEN:-}" ] && echo "TOKEN_LEAKED" >> "${ARGS_LOG}"
+read -r text; echo "STDIN $text" >> "${ARGS_LOG}"
+[ "$text" = "失敗" ] && exit 1
+while [ "$1" != "-ow" ]; do shift; done; printf 'RIFFdummy' > "$2"
+`, { mode: 0o755 });
+  const port = await startServer({ OPENJTALK_VOICE: "/tmp/dummy.htsvoice" });
+  fs.writeFileSync(ARGS_LOG, "");
+  assert.deepEqual((await config(port)).tts, ["openjtalk"]);
+  const r = await speak(port, "openjtalk", "こんにちは。\n元気です。");
+  assert.equal(r.status, 200);
+  assert.equal(r.headers["content-type"], "audio/wav");
+  assert.equal(r.body, "RIFFdummy");
+  const log = argsLog();
+  assert.match(log, /STDIN こんにちは。 元気です。/);
+  assert.doesNotMatch(log.match(/JTALK .*/)![0], /こんにちは/);
+  assert.doesNotMatch(log, /TOKEN_LEAKED/);
+  assert.equal(fs.existsSync(log.match(/-ow (\S+)/)![1]), false);
+  assert.equal((await speak(port, "openjtalk", "失敗")).status, 500);
+  assert.equal((await speak(port, "openjtalk", "あ".repeat(301))).status, 400);
+  assert.equal((await speak(port, "openjtalk", 1)).status, 400);
+});
+
+test("/speak voicevox: audio_query と synthesis を呼んで WAV を返す", async () => {
+  const calls: string[] = [];
+  const engine = http.createServer((q, s) => { calls.push(decodeURIComponent(q.url!)); s.end(q.url!.startsWith("/audio_query") ? "{}" : "RIFFvox"); });
+  await new Promise<void>((ok) => engine.listen(0, "127.0.0.1", ok));
+  try {
+    const port = await startServer({ VOICEVOX_URL: `http://127.0.0.1:${(engine.address() as any).port}` });
+    assert.deepEqual((await config(port)).tts, ["voicevox"]);
+    assert.equal((await speak(port, "voicevox", "やあ")).body, "RIFFvox");
+    assert.deepEqual(calls, ["/audio_query?speaker=3&text=やあ", "/synthesis?speaker=3"]);
+  } finally { engine.close(); }
+});
+
+test("VOICEVOX_URL はループバック以外だと起動しない", async () => {
+  await assert.rejects(startServer({ VOICEVOX_URL: "http://example.com:50021" }), /異常終了/);
 });
