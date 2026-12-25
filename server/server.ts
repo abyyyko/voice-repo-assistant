@@ -172,7 +172,7 @@ type Cb = {
 };
 type Agent = { bin: string; args: (prompt: string, cwd: string, sessionId?: string) => string[]; parse: (line: string, cb: Cb) => void };
 
-const VOICE_HINT = `\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。変更履歴・作者・いつ入ったかは ${REPO_HISTORY} だけをシェルで実行して調べて（log / show / diff / blame。例: ${REPO_HISTORY} log --max-count=10）。それ以外のシェルコマンドは使わず、ファイル読み取りツールで調べて）`;
+const VOICE_HINT = `\n\n（音声で読み上げます。日本語で3文以内、コードや記号なしで答えて。変更履歴・作者・いつ入ったか・ブランチやタグは ${REPO_HISTORY} だけをシェルで実行して調べて（log / show / diff / blame / branches / tags。例: ${REPO_HISTORY} log --max-count=10）。それ以外のシェルコマンドは使わず、ファイル読み取りツールで調べて）`;
 
 const AGENTS: Record<string, Agent> = {
   agy: {
