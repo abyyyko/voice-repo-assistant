@@ -43,6 +43,25 @@ ok "blame 範囲" blame -L1,1 HEAD -- a.txt
 contain "履歴に件名が出る" "機密を削除" log
 contain "diff に変更が出る" "+two" diff "$FIRST" HEAD
 
+# --- ブランチとタグの一覧 ---
+contain "ブランチ無し" "全 0 件" branches
+contain "タグ無し" "全 0 件" tags
+g update-ref refs/remotes/origin/main HEAD
+g update-ref refs/remotes/origin/develop HEAD~1
+g symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+g tag v1 HEAD~1
+g tag -a v2 -m "注釈タグ" HEAD
+contain "ブランチ一覧" "^origin/develop " branches
+contain "origin/HEAD は数えない" "全 2 件$" branches
+contain "タグ一覧" "^v1 " tags
+contain "注釈タグ" "^v2 .*注釈タグ" tags
+contain "件数の指定" "全 2 件（新しい順に 1 件を表示）" branches --max-count=1
+ok "一覧の名前を rev に使える" log origin/develop..origin/main
+deny "branches に rev" branches HEAD
+deny "branches に -D" branches -D
+deny "tags に -d" tags -d v1
+deny "tags に --" tags -- a.txt
+
 # --- 拒否される（オプション経由の悪用）---
 deny "不明サブコマンド" status
 deny "サブコマンド無し"
