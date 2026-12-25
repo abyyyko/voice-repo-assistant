@@ -75,7 +75,12 @@
   .msg.sys { align-self: center; max-width: 100%; background: none; color: var(--sub); font-size: .88em; padding: 2px }
   .sep { text-align: center; color: var(--sub); font-size: .85em; margin: 6px 0; display: flex; align-items: center; gap: 8px }
   .sep::before, .sep::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
-  footer { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg) }
+  footer { position: relative; padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg) }
+  #undo { position: absolute; left: 12px; right: 12px; bottom: 100%; display: flex; align-items: center; gap: 8px;
+    background: var(--ink); color: var(--bg); border-radius: 12px; padding: 6px 6px 6px 14px }
+  #undo[hidden] { display: none }
+  #undo span { flex: 1 }
+  #undo button { background: none; color: var(--bg); border-color: var(--bg) }
   #btn { width: 100%; height: clamp(88px, 16vh, 130px); border: 0; border-radius: 20px; background: var(--accent); color: var(--on-accent); font-size: 1.5em; font-weight: 600 }
   #btn[data-st=listen] { background: var(--danger) }
   #btn[data-st=think] { background: var(--sub) }
@@ -128,13 +133,13 @@
       </div>
     </section>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-26.3 (ブラウザ認識の言語と読み上げの声を設定可能に・ブランチとタグの一覧を質問できるように・無言で自動終了する時間をテスト用に ?idle= で変更可能に・認証情報の読み取り拒否を両方の AI に適用・サーバー側の音声合成（Open JTalk / VOICEVOX）を選べるように・読み上げる／読み上げないをいつでも選べるように・設定に見出しを付けて文言を見直し・読み上げは端末内の音声を使い、無いときは文字だけ表示（⚙ で変更可）・サーバー側の音声認識（Whisper）を選べるように・ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-26.4 (リセットの確定中に質問しても順序が崩れないように・リセットに失敗したら質問を送らない・「新しい話題」を5秒間取り消せる・ブラウザ認識の言語と読み上げの声を設定可能に・ブランチとタグの一覧を質問できるように・無言で自動終了する時間をテスト用に ?idle= で変更可能に・認証情報の読み取り拒否を両方の AI に適用・サーバー側の音声合成（Open JTalk / VOICEVOX）を選べるように・読み上げる／読み上げないをいつでも選べるように・設定に見出しを付けて文言を見直し・読み上げは端末内の音声を使い、無いときは文字だけ表示（⚙ で変更可）・サーバー側の音声認識（Whisper）を選べるように・ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
 </header>
 <div id="log"></div>
-<footer><button id="btn">🎤 会話を始める</button></footer>
+<footer><div id="undo" role="status" hidden><span>会話をリセットしました</span><button id="undo-btn">元に戻す</button></div><button id="btn">🎤 会話を始める</button></footer>
 <script>
 const $ = (id) => document.getElementById(id);
 const api = (url, body) => fetch(url, {
@@ -190,12 +195,11 @@ const bubble = (e) => {
   }
   return d;
 };
-const save = () => { try { localStorage.setItem("hist", JSON.stringify(entries.filter((e) => e.repo).slice(-HIST_MAX))); } catch {} };
+const save = () => { try { localStorage.setItem("hist", JSON.stringify(entries.filter((e) => e.repo && !e.pending).slice(-HIST_MAX))); } catch {} };
 const push = (e) => { entries.push(e); if (entries.length > HIST_MAX * 2) entries = entries.slice(-HIST_MAX); save(); render(); };
 const push_ = push;
 const globalLog = (who, s, ag, repo) => push({ repo, agent: ag, who, s });
 const log = (who, s, ag = agent, repo = curRepo()) => globalLog(who, s, ag, repo);
-const logSep = (t) => push({ repo: curRepo(), sep: true, s: t });
 for (const r of document.querySelectorAll('input[name=lm]')) {
   r.checked = r.value === logMode;
   r.onchange = () => { logMode = r.value; localStorage.setItem("logmode", logMode); render(); };
@@ -217,6 +221,7 @@ $("load").onclick = async () => {
   if (!Array.isArray(list)) { setSettings(true); return log("エラー", "接続できません(合言葉の間違い、再起動中、またはロック中の可能性)"); }
   localStorage.setItem("tok", $("tok").value);   // 成功した合言葉だけ保存
   setSettings(false);
+  await commitReset();   // 一覧を差し替える前に、猶予中のリセットを確定する
   const keep = curRepo();
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
   if (list.includes(keep)) $("repo").value = keep;
@@ -256,9 +261,49 @@ $("vs").textContent = ($("ver").textContent.match(/version: (\S+)/) || [])[1] ||
 const saved = localStorage.getItem("tok");
 if (!saved) setSettings(true);   // 初回は合言葉の入力欄を出す
 if (saved) { $("tok").value = saved; $("load").click(); }
-$("reset").onclick = () => { const repo = curRepo(); api("/reset", { repo })
-  .then((r) => r.ok ? logSep(`${repo} の会話をリセットしました（agy・claude の両方）`) : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
-  .catch(() => log("エラー", "サーバーに届きません")); };
+// 「新しい話題にする」は誤タップに備え、数秒間は取り消せる。区切り線は先に出し、サーバーのリセットは猶予後に行う
+// 区切り線はサーバーが成功を返すまで保存しない（猶予中に再読み込みしても、サーバーと食い違わないように）
+const UNDO_MS = 5000;
+let pendingReset = null;   // 猶予中 { repo, sep, timer }
+let committing = null;     // /reset の通信中の Promise
+const sendReset = async ({ repo, sep }) => {
+  let error;
+  try {
+    if ((await api("/reset", { repo })).ok) { delete sep.pending; save(); return null; }
+    error = `${repo} の会話をリセットできません(合言葉やリポジトリを確認してください)`;
+  } catch { error = `サーバーに届かず、${repo} の会話をリセットできません`; }
+  entries = entries.filter((e) => e !== sep); save();   // 失敗したら区切り線も消す（実際は続きのまま）
+  globalLog("エラー", error, agent, repo);
+  return repo;
+};
+// 猶予中のリセットを確定し、通信が終わるまで待てる Promise を返す。結果は失敗したリポジトリ名（成功・対象なしは null）
+const commitReset = () => {
+  const p = pendingReset; if (!p) return committing ?? Promise.resolve(null);
+  pendingReset = null; clearTimeout(p.timer); $("undo").hidden = true;
+  return (committing = sendReset(p).finally(() => { committing = null; }));
+};
+let resetting = false;   // 連打で区切り線や猶予が重ならないように
+$("reset").onclick = async () => {
+  if (resetting) return;
+  if (!curRepo()) return log("エラー", "先に合言葉を入れて「接続」してください");
+  resetting = true;
+  try {
+    const failed = await commitReset();   // 前のリセットが猶予中なら先に確定する
+    const repo = curRepo();
+    if (busy || failed === repo) return;   // 待つ間に質問が始まった／前のリセットに失敗した
+    const sep = { repo, sep: true, pending: true, s: `${repo} の会話をリセットしました（agy・claude の両方）` };
+    push(sep);
+    pendingReset = { repo, sep, timer: setTimeout(commitReset, UNDO_MS) };
+    $("undo").hidden = false;
+  } finally { resetting = false; }
+};
+$("undo-btn").onclick = () => {
+  const p = pendingReset; if (!p) return;
+  pendingReset = null; clearTimeout(p.timer); $("undo").hidden = true;
+  entries = entries.filter((e) => e !== p.sep); save(); render();
+};
+// 猶予中にリポジトリを変える・質問する前には確定する（取り消し対象を取り違えないように）
+$("repo").addEventListener("change", commitReset);
 
 // 読み上げの音声。ネット合成の音声だと回答の文章が外部へ送られるため、端末内(localService)の日本語音声を使う。
 // 無いときは、利用者が承知して選んだ場合を除き読み上げない。読み上げの有無はいつでも選べる（選択は端末に保存）。localService はブラウザの自己申告
@@ -448,12 +493,14 @@ const serverListen = async () => {
     if (!talking || my !== gen) return;
     label("考え中…");
     ctl = new AbortController();
+    setBusy(true);   // 文字起こし中も「新しい話題」や切り替えを押せなくする（終了時は stopTalking が戻す）
     try {
       const res = await fetch("/transcribe", { method: "POST", signal: ctl.signal, headers: { "Content-Type": "audio/wav", "x-token": $("tok").value }, body: wav });
       const r = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(res.status === 401 ? "合言葉が違うか、ロックされています" : r.error || "文字起こしに失敗しました");
       if (!talking || my !== gen) return;
       const text = String(r.text || "").trim();
+      setBusy(false);
       if (!text) return listen();   // 無音・雑音だけだった
       ask(text);
     } catch (err) {
@@ -546,6 +593,12 @@ const ask = async (text) => {
     setBusy(true); rec?.stop();   // 回答中はマイクを閉じる（サーバー認識は聞き終えた時点で閉じている）
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     resetIdle();
+    const failed = await commitReset();   // 猶予中・通信中のリセットは質問より先に終わらせる
+    if (!alive()) return;
+    if (failed === my_repo) {   // 旧会話のまま送らない
+      log("エラー", "リセットできなかったので、質問は送りませんでした");
+      setBusy(false); listen(); return;
+    }
     log("あなた", text); label("考え中…"); startBeep();
     let pending = 0, finished = false, over = false, rest = "", full = "", wd = null, ended = false;
     const ests = [];   // 読み上げ待ちの文ごとの想定時間(ms)
