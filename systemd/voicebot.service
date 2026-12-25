@@ -10,15 +10,17 @@ User=voicebot
 WorkingDirectory=/home/voicebot/server
 EnvironmentFile=/etc/voicebot.env
 Environment=PATH=/home/voicebot/.local/bin:/usr/local/bin:/usr/bin:/bin
+# claude の設定は .claude.json も含めて、書き込めるディレクトリにまとめる
+Environment=CLAUDE_CONFIG_DIR=/home/voicebot/.claude
 ExecStart=/usr/local/bin/node server.ts
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/home/voicebot
-# agy から deploy key を見せず、リポジトリを書き換えさせない（同期は voice-sync.service が行う）
-InaccessiblePaths=/home/voicebot/.ssh
-ReadOnlyPaths=/home/voicebot/repos
+# ホームは必要なディレクトリだけを見せる（同期は voice-sync.service、更新は voice-update.service が行う）
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/voicebot/server /home/voicebot/repos /home/voicebot/.local
+BindPaths=/home/voicebot/.claude /home/voicebot/.gemini /home/voicebot/.config/antigravity /home/voicebot/.cache /home/voicebot/.local/state
 PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -27,6 +29,18 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 RestrictSUIDSGID=true
 LockPersonality=true
 CapabilityBoundingSet=
+PrivateDevices=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+MemoryMax=4G
+TasksMax=512
 
 [Install]
 WantedBy=multi-user.target
