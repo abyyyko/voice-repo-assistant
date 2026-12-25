@@ -19,6 +19,7 @@
 | `server/stt.browser.test.ts` | 画面の通しテスト（headless Chrome）。サーバー音声認識（偽マイクで VAD → /transcribe → 質問）と、読み上げ音声の選び方を確認する |
 | `server/repo-history.test.sh` | `repo-history` の単体テスト |
 | `server/server.test.ts` | `server.ts` の結合テスト（ダミーの agy を使う。依存は `openssl` のみ） |
+| `server/idle.browser.test.ts` | 画面の「無言で自動終了」を headless Chrome で確認するテスト（`?idle=ミリ秒` で待ち時間を縮める。Chrome が無ければスキップ） |
 | `TASKS.md` | 旧タスク管理表の完了履歴（現在のタスクは GitHub Issues） |
 | `CONTRIBUTING.md` | 開発への参加方法（ブランチ・コミット・PR） |
 | `systemd/` | `voicebot.service`（常駐）と `voice-sync.timer`（10 分ごとのリポジトリ同期）と `voice-update.timer`（agy / claude の毎日の更新） |
@@ -118,6 +119,7 @@ Tailscale の導入（公式 apt リポジトリ）、`tailscale up`（未ログ
 ./serve-ca.sh          # 証明書を別のスマホへ配るとき（Tailscale 経由だけで使う端末には不要）
 bash server/repo-history.test.sh   # repo-history のテスト
 node --test server/server.test.ts  # server.ts の結合テスト
+node --test server/idle.browser.test.ts  # 画面の自動終了（headless Chrome）
 node --test server/stt.browser.test.ts  # 画面の通しテスト（音声認識・読み上げ。headless Chrome）
 ```
 
