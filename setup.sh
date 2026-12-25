@@ -33,9 +33,14 @@ OLD_PAT=0; sudo test -f /home/voicebot/.git-credentials && OLD_PAT=1
 slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9' '-'; }
 
 # 認証なしで HTTPS 参照できるリポジトリは公開とみなし、deploy key を作らない（PUBLIC_REPOS / SSH_REPOS に振り分ける）
+# 実行ユーザーの認証情報（credential helper・.netrc・askpass）を使うと非公開も参照できてしまうので、切り離して調べる
+anon_ls_remote() {
+  env HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -C / ls-remote "$1" HEAD >/dev/null 2>&1
+}
 PUBLIC_REPOS=""; SSH_REPOS=""
 for r in $REPOS; do
-  if GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$r.git" HEAD >/dev/null 2>&1; then PUBLIC_REPOS="$PUBLIC_REPOS $r"; else SSH_REPOS="$SSH_REPOS $r"; fi
+  if anon_ls_remote "https://github.com/$r.git"; then PUBLIC_REPOS="$PUBLIC_REPOS $r"; else SSH_REPOS="$SSH_REPOS $r"; fi
 done
 [ -z "$PUBLIC_REPOS" ] || echo "公開リポジトリ（HTTPS・鍵なし）:$PUBLIC_REPOS"
 [ -z "$SSH_REPOS" ] || echo "非公開リポジトリ（deploy key）:$SSH_REPOS"
