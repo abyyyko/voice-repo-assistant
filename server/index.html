@@ -52,6 +52,9 @@
   #tok { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px }
   #lm label, #thm label, #ttsm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
   #lm input, #thm input, #ttsm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
+  .field { display: flex; align-items: center; gap: 8px }
+  .field span { min-width: 5.5em; font-size: .9em; color: var(--sub) }
+  .field select { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; padding: 0 10px }
   #reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--card)) }
   #ver { font-size: .8em; color: var(--sub); line-height: 1.5 }
   #ver summary { min-height: 32px; display: flex; align-items: center }
@@ -92,6 +95,10 @@
         <label><input type="radio" name="stt" value="server">このサーバー（LAN内）</label>
         <label><input type="radio" name="stt" value="browser">ブラウザ</label>
       </div>
+      <label class="field"><span>認識する言語</span><select id="lang">
+        <option value="ja-JP">日本語</option><option value="en-US">English (US)</option>
+        <option value="en-GB">English (UK)</option><option value="zh-CN">中文（普通话）</option><option value="ko-KR">한국어</option>
+      </select></label>
       <p id="privacy" role="note"></p>
     </section>
     <section class="set" id="set-tts">
@@ -103,6 +110,7 @@
         <label><input type="radio" name="tts" value="openjtalk" disabled>サーバー（Open JTalk）</label>
         <label><input type="radio" name="tts" value="voicevox" disabled>サーバー（VOICEVOX）</label>
       </div>
+      <label class="field"><span>この端末の声</span><select id="voice"></select></label>
     </section>
     <section class="set">
       <h2 id="h-lm">履歴の表示</h2>
@@ -120,7 +128,7 @@
       </div>
     </section>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-26.2 (ブランチとタグの一覧を質問できるように・無言で自動終了する時間をテスト用に ?idle= で変更可能に・認証情報の読み取り拒否を両方の AI に適用・サーバー側の音声合成（Open JTalk / VOICEVOX）を選べるように・読み上げる／読み上げないをいつでも選べるように・設定に見出しを付けて文言を見直し・読み上げは端末内の音声を使い、無いときは文字だけ表示（⚙ で変更可）・サーバー側の音声認識（Whisper）を選べるように・ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-26.3 (ブラウザ認識の言語と読み上げの声を設定可能に・ブランチとタグの一覧を質問できるように・無言で自動終了する時間をテスト用に ?idle= で変更可能に・認証情報の読み取り拒否を両方の AI に適用・サーバー側の音声合成（Open JTalk / VOICEVOX）を選べるように・読み上げる／読み上げないをいつでも選べるように・設定に見出しを付けて文言を見直し・読み上げは端末内の音声を使い、無いときは文字だけ表示（⚙ で変更可）・サーバー側の音声認識（Whisper）を選べるように・ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
@@ -268,11 +276,16 @@ const jaVoice = () => {
   const ja = speechSynthesis.getVoices().filter((v) => /^ja([-_]|$)/i.test(v.lang));
   const local = ja.filter((v) => v.localService === true);
   const list = local.length ? local : ja;
-  return { local: local.length > 0, voice: list.find((v) => v.default) || list[0] || null };
+  const chosen = list.find((v) => v.name === voiceName);
+  return { local: local.length > 0, voice: chosen || list.find((v) => v.default) || list[0] || null, list, chosen };
 };
+let voiceName = localStorage.getItem("voice") || "";   // 空 = 自動
 const paintTts = () => {
-  const { local, voice } = jaVoice(), on = willSpeak(local);
+  const { local, voice, list, chosen } = jaVoice(), on = willSpeak(local);
   const engine = serverEngine();
+  $("voice").replaceChildren(new Option("自動", ""), ...list.map((v) => new Option(v.name, v.name)));
+  $("voice").value = chosen ? voiceName : "";
+  $("voice").disabled = !on;
   $("tts-risk").hidden = local;
   for (const r of document.querySelectorAll("input[name=tts]")) {
     r.checked = r.value === (engine ?? (on ? "on" : "text"));
@@ -300,6 +313,7 @@ for (const r of document.querySelectorAll("input[name=tts]")) {
     stopSpeech();   // 読み上げ中なら止める（以降の文は新しい方式で読む）
   };
 }
+$("voice").onchange = () => { voiceName = $("voice").value; localStorage.setItem("voice", voiceName); paintTts(); stopSpeech(); };
 speechSynthesis.addEventListener?.("voiceschanged", paintTts);
 $("gear").addEventListener("click", paintTts);   // voiceschanged が来ないブラウザ向けに、設定を開くときにも更新する
 paintTts();
@@ -351,7 +365,15 @@ document.addEventListener("visibilitychange", () => {
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const rec = SR ? new SR() : null;
-if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
+// ブラウザ認識の言語（端末ごとに保存）。サーバー認識の言語はサーバーの設定に従う
+let speechLang = localStorage.getItem("lang") || "ja-JP";
+if (![...$("lang").options].some((o) => o.value === speechLang)) speechLang = "ja-JP";
+$("lang").value = speechLang;
+$("lang").onchange = () => {
+  speechLang = $("lang").value; localStorage.setItem("lang", speechLang);
+  if (rec) rec.lang = speechLang;
+};
+if (rec) { rec.lang = speechLang; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
 // 音声認識の方式。server = このサーバー(LAN内)の Whisper で文字起こし（音声は外へ出ない）/ browser = ブラウザの音声認識
 // （Chrome 等はクラウドへ音声を送る）。サーバーが対応していれば既定は server。選択は端末に保存する
 let serverStt = null;   // サーバーが Whisper に対応しているか（/config で取得）
@@ -363,6 +385,7 @@ const paintStt = () => {
     r.checked = r.value === (server ? "server" : "browser");
     r.disabled = r.value === "server" && !serverStt;
   }
+  $("lang").disabled = !!server;
   const p = $("privacy");
   p.classList.toggle("safe", server);
   p.textContent = server
