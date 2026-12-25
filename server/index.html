@@ -2,14 +2,32 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>voicebot</title>
+<script>
+  // 描画前にテーマを決める（ちらつき防止）。未選択ならシステム設定（prefers-color-scheme）に従う
+  { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; }
+</script>
 <style>
   /* 配色はこの変数だけで決める: テーマ色(--accent)1色 + 中立色(青みの灰) + 警告色(--danger)1色。
      新しい色を足さず、濃淡は color-mix で作る */
   :root {
-    --accent:#2f5bd3; --danger:#c4281c;
+    color-scheme: light;
+    --accent:#2f5bd3; --danger:#c4281c; --on-accent:#fff;
     --ink:#1b2430; --sub:#5b6675; --bg:#f1f4f9; --card:#fff; --line:#b9c4d0;
-    --accent-soft: color-mix(in srgb, var(--accent) 12%, white);
-    --danger-soft: color-mix(in srgb, var(--danger) 10%, white);
+    --accent-soft: color-mix(in srgb, var(--accent) 12%, var(--card));
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--card));
+  }
+  /* ダーク配色。システムがダークで、明示的にライトを選んでいないとき、または明示的にダークを選んだとき */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme=light]) {
+      color-scheme: dark;
+      --accent:#7ea2ff; --danger:#ff7a6e; --on-accent:#0d1320;
+      --ink:#e4e9f0; --sub:#9aa7b8; --bg:#10151c; --card:#1a212b; --line:#3b4657;
+    }
+  }
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --accent:#7ea2ff; --danger:#ff7a6e; --on-accent:#0d1320;
+    --ink:#e4e9f0; --sub:#9aa7b8; --bg:#10151c; --card:#1a212b; --line:#3b4657;
   }
   * { box-sizing: border-box }
   html, body { height: 100% }
@@ -24,20 +42,27 @@
   #repo { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); padding: 0 10px }
   #vs { font-size: .8em; color: var(--sub) }
   #gear { width: 44px; padding: 0; font-size: 1.2em }
-  #settings { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px }
+  #settings { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; max-height: 55dvh; overflow-y: auto }
+  #settings > * { flex-shrink: 0 }   /* 中身は縮めず、設定欄の中をスクロールする */
+  .set { border-bottom: 1px solid var(--line); padding-bottom: 8px }
+  .set h2 { margin: 0; font-size: .95em }
+  .msg button { display: block; margin: 4px auto 0; color: var(--accent) }
   #settings[hidden] { display: none }
   .row { display: flex; gap: 8px }
   #tok { flex: 1; min-width: 0; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 0 10px }
-  #lm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
-  #lm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
-  #reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, white) }
+  #lm label, #thm label, #ttsm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
+  #lm input, #thm input, #ttsm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
+  #reset { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--card)) }
   #ver { font-size: .8em; color: var(--sub); line-height: 1.5 }
   #ver summary { min-height: 32px; display: flex; align-items: center }
   #agents { display: flex; gap: 8px }
   #agents button { flex: 1; min-height: 48px; border: 2px solid var(--accent); background: var(--card); color: var(--accent); font-weight: 600; font-size: 1.05em }
-  #agents button[aria-checked=true] { background: var(--accent); color: #fff }
+  #agents button[aria-checked=true] { background: var(--accent); color: var(--on-accent) }
   #agent-note { font-size: .88em; color: var(--sub); min-height: 1.4em }
-  #privacy { margin: .4em 0; font-size: .85em; color: var(--danger) }
+  #privacy, #tts-privacy { margin: .4em 0; font-size: .85em; color: var(--danger) }
+  #privacy.safe, #tts-privacy.safe { color: var(--sub) }
+  #sttm label { display: inline-flex; align-items: center; min-height: 44px; padding-right: 14px }
+  #sttm input { width: 22px; height: 22px; margin: 0 6px 0 0; accent-color: var(--accent) }
   #log { flex: 1; overflow-y: auto; padding: 4px 12px 12px; display: flex; flex-direction: column; gap: 10px }
   .msg { max-width: 88%; padding: 10px 14px; border-radius: 16px; word-break: break-word }
   .msg.me { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px }
@@ -48,7 +73,7 @@
   .sep { text-align: center; color: var(--sub); font-size: .85em; margin: 6px 0; display: flex; align-items: center; gap: 8px }
   .sep::before, .sep::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
   footer { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg) }
-  #btn { width: 100%; height: clamp(88px, 16vh, 130px); border: 0; border-radius: 20px; background: var(--accent); color: #fff; font-size: 1.5em; font-weight: 600 }
+  #btn { width: 100%; height: clamp(88px, 16vh, 130px); border: 0; border-radius: 20px; background: var(--accent); color: var(--on-accent); font-size: 1.5em; font-weight: 600 }
   #btn[data-st=listen] { background: var(--danger) }
   #btn[data-st=think] { background: var(--sub) }
 </style>
@@ -61,13 +86,41 @@
   </div>
   <div id="settings" hidden>
     <div class="row"><input id="tok" type="password" placeholder="合言葉" autocomplete="off"><button id="load">接続</button></div>
-    <div id="lm" role="radiogroup" aria-label="履歴の表示">
-      <label><input type="radio" name="lm" value="split">AIごとに分ける</label>
-      <label><input type="radio" name="lm" value="merged">まとめて区切り線</label>
-    </div>
-    <p id="privacy" role="note">⚠ 音声認識はブラウザの機能で、話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。</p>
+    <section class="set">
+      <h2 id="h-stt">音声の聞き取り</h2>
+      <div id="sttm" role="radiogroup" aria-labelledby="h-stt">
+        <label><input type="radio" name="stt" value="server">このサーバー（LAN内）</label>
+        <label><input type="radio" name="stt" value="browser">ブラウザ</label>
+      </div>
+      <p id="privacy" role="note"></p>
+    </section>
+    <section class="set" id="set-tts">
+      <h2 id="h-tts">回答の読み上げ</h2>
+      <p id="tts-privacy" role="note"></p>
+      <div id="ttsm" role="radiogroup" aria-labelledby="h-tts">
+        <label><input type="radio" name="tts" value="text">読み上げない</label>
+        <label><input type="radio" name="tts" value="on">この端末<span id="tts-risk">（回答が外部へ送られる可能性あり）</span></label>
+        <label><input type="radio" name="tts" value="openjtalk" disabled>サーバー（Open JTalk）</label>
+        <label><input type="radio" name="tts" value="voicevox" disabled>サーバー（VOICEVOX）</label>
+      </div>
+    </section>
+    <section class="set">
+      <h2 id="h-lm">履歴の表示</h2>
+      <div id="lm" role="radiogroup" aria-labelledby="h-lm">
+        <label><input type="radio" name="lm" value="split">AIごと</label>
+        <label><input type="radio" name="lm" value="merged">まとめて</label>
+      </div>
+    </section>
+    <section class="set">
+      <h2 id="h-thm">テーマ</h2>
+      <div id="thm" role="radiogroup" aria-labelledby="h-thm">
+        <label><input type="radio" name="thm" value="auto">システム設定</label>
+        <label><input type="radio" name="thm" value="light">ライト</label>
+        <label><input type="radio" name="thm" value="dark">ダーク</label>
+      </div>
+    </section>
     <button id="reset">新しい話題にする</button>
-    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-02.5 (無言で自動終了する時間をテスト用に ?idle= で変更可能に・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
+    <details id="ver"><summary>バージョンと変更メモ</summary>version: 2026-12-26.1 (無言で自動終了する時間をテスト用に ?idle= で変更可能に・認証情報の読み取り拒否を両方の AI に適用・サーバー側の音声合成（Open JTalk / VOICEVOX）を選べるように・読み上げる／読み上げないをいつでも選べるように・設定に見出しを付けて文言を見直し・読み上げは端末内の音声を使い、無いときは文字だけ表示（⚙ で変更可）・サーバー側の音声認識（Whisper）を選べるように・ダークテーマを追加（既定はシステム設定、⚙ で切り替え）・音声認識がクラウドへ送られ得る旨の警告を追加・配色をテーマ色1色に統一・見た目を刷新（履歴を上・マイクを下に固定、設定を ⚙ に集約、テーマ色1色+警告色に統一、状態色のマイクボタン）・履歴をリポジトリ×AIごとに分けて端末に保存・回答中は切り替え不可・区切り線で続き/新規を表示・AIの切り替え(agy/claude)・履歴表示の切り替え(分ける/区切り線)・秘密の読み取り防止強化・サーバー強化・機密パターン拡張・エラー表示の改善・履歴の質問・連続会話・合言葉保存・WakeLock・無言10分で自動終了・ストリーミング読み上げ・ノイズ待機音・effort low)<br>※履歴はこの端末に保存します。サーバーを再起動すると、AI は前の会話を覚えていません。</details>
   </div>
   <div id="agents" role="radiogroup" aria-label="AI の種類"></div>
   <div id="agent-note"></div>
@@ -122,10 +175,16 @@ const bubble = (e) => {
     const b = document.createElement("b"); b.textContent = e.agent; d.append(b);
   }
   d.append(document.createTextNode(e.s));
+  if (e.btn === "tts") {   // 読み上げの設定へ直接移動するボタン
+    const b = document.createElement("button"); b.textContent = "読み上げの設定を開く";
+    b.onclick = () => { setSettings(true); paintTts(); $("set-tts").scrollIntoView({ block: "nearest" }); };
+    d.append(b);
+  }
   return d;
 };
 const save = () => { try { localStorage.setItem("hist", JSON.stringify(entries.filter((e) => e.repo).slice(-HIST_MAX))); } catch {} };
 const push = (e) => { entries.push(e); if (entries.length > HIST_MAX * 2) entries = entries.slice(-HIST_MAX); save(); render(); };
+const push_ = push;
 const globalLog = (who, s, ag, repo) => push({ repo, agent: ag, who, s });
 const log = (who, s, ag = agent, repo = curRepo()) => globalLog(who, s, ag, repo);
 const logSep = (t) => push({ repo: curRepo(), sep: true, s: t });
@@ -134,6 +193,15 @@ for (const r of document.querySelectorAll('input[name=lm]')) {
   r.onchange = () => { logMode = r.value; localStorage.setItem("logmode", logMode); render(); };
 }
 $("repo").onchange = render;
+// テーマ: 未選択(auto)はシステム設定に従い、ライト/ダークを選ぶと固定する。選択は端末に保存する
+const themePref = localStorage.getItem("theme");
+for (const r of document.querySelectorAll("input[name=thm]")) {
+  r.checked = r.value === (themePref === "light" || themePref === "dark" ? themePref : "auto");
+  r.onchange = () => {
+    if (r.value === "auto") { localStorage.removeItem("theme"); delete document.documentElement.dataset.theme; }
+    else { localStorage.setItem("theme", r.value); document.documentElement.dataset.theme = r.value; }
+  };
+}
 
 $("load").onclick = async () => {
   let list;
@@ -145,6 +213,7 @@ $("load").onclick = async () => {
   $("repo").replaceChildren(...list.map((n) => new Option(n, n)));
   if (list.includes(keep)) $("repo").value = keep;
   await loadAgents();
+  await loadConfig();
 };
 // AI の種類(agy / claude)。質問ごとに選べて、会話はAIごと・リポジトリごとに別に続く。選択は端末に保存する
 // 一覧を取れなかったときも、サーバーの既定と同じ agy で続けられるようにしておく
@@ -183,6 +252,87 @@ $("reset").onclick = () => { const repo = curRepo(); api("/reset", { repo })
   .then((r) => r.ok ? logSep(`${repo} の会話をリセットしました（agy・claude の両方）`) : log("エラー", "リセットできません(合言葉やリポジトリを確認してください)"))
   .catch(() => log("エラー", "サーバーに届きません")); };
 
+// 読み上げの音声。ネット合成の音声だと回答の文章が外部へ送られるため、端末内(localService)の日本語音声を使う。
+// 無いときは、利用者が承知して選んだ場合を除き読み上げない。読み上げの有無はいつでも選べる（選択は端末に保存）。localService はブラウザの自己申告
+// "text" = 読み上げない / "on" = 端末内の音声で読み上げる / "allow" = ネット音声でも読み上げる / null = 未選択(on と同じ)
+// "openjtalk" / "voicevox" = このサーバーで合成する（文章は LAN の外へ出ない）
+let ttsPref = localStorage.getItem("tts");
+const SERVER_TTS = { openjtalk: "Open JTalk", voicevox: "VOICEVOX" };
+let serverTts = null, voicevoxCredit = "";   // サーバーで使える合成エンジン（/config で取得。取得前は null）
+const serverEngine = () => (Object.hasOwn(SERVER_TTS, ttsPref ?? "") ? ttsPref : null);
+// 端末の読み上げ機能で読むか。サーバー合成を選んでいる間は、使えなくても端末へは切り替えない
+const willSpeak = (local) => !serverEngine() && ttsPref !== "text" && (local || ttsPref === "allow");
+let ttsNoticed = false;   // 読み上げないことを画面で知らせたか
+// 音声の一覧は後から届くことがあるので、使うたびに取り直す
+const jaVoice = () => {
+  const ja = speechSynthesis.getVoices().filter((v) => /^ja([-_]|$)/i.test(v.lang));
+  const local = ja.filter((v) => v.localService === true);
+  const list = local.length ? local : ja;
+  return { local: local.length > 0, voice: list.find((v) => v.default) || list[0] || null };
+};
+const paintTts = () => {
+  const { local, voice } = jaVoice(), on = willSpeak(local);
+  const engine = serverEngine();
+  $("tts-risk").hidden = local;
+  for (const r of document.querySelectorAll("input[name=tts]")) {
+    r.checked = r.value === (engine ?? (on ? "on" : "text"));
+    if (Object.hasOwn(SERVER_TTS, r.value)) r.disabled = !serverTts?.includes(r.value);
+  }
+  const p = $("tts-privacy");
+  if (engine) {
+    const ok = serverTts === null || serverTts.includes(engine);
+    p.classList.toggle("safe", ok);
+    p.textContent = ok
+      ? `このサーバーの ${SERVER_TTS[engine]} で読み上げます。回答の文章は LAN の外へ出ません。${engine === "voicevox" ? `（${voicevoxCredit}）` : ""}`
+      : `${SERVER_TTS[engine]} はこのサーバーで使えないため、読み上げません。ほかの方式を選んでください。`;
+    return;
+  }
+  p.classList.toggle("safe", local || !on);
+  p.textContent = local ? (on ? `端末内の音声で読み上げます（${voice.name}）` : `読み上げません（使える端末内の音声: ${voice.name}）`)
+    : on ? `⚠ 読み上げの音声: ${voice ? voice.name : "ブラウザの既定"}（端末内と確認できません）。回答の文章が外部へ送られる場合があります。`
+    : "この端末では読み上げません（端末内の日本語音声がないため）";
+};
+for (const r of document.querySelectorAll("input[name=tts]")) {
+  r.onchange = () => {
+    // ネット音声への同意("allow")は、端末内の音声が無い状態で「読み上げる」を選んだときだけ記録する
+    ttsPref = r.value !== "on" ? r.value : jaVoice().local ? "on" : "allow";
+    localStorage.setItem("tts", ttsPref); paintTts();
+    stopSpeech();   // 読み上げ中なら止める（以降の文は新しい方式で読む）
+  };
+}
+speechSynthesis.addEventListener?.("voiceschanged", paintTts);
+$("gear").addEventListener("click", paintTts);   // voiceschanged が来ないブラウザ向けに、設定を開くときにも更新する
+paintTts();
+
+// サーバー合成の読み上げ。合成の依頼と再生を、それぞれ文の順に1つずつ進める
+let ttsAbort = new AbortController(), ttsFetch = Promise.resolve(), ttsPlay = Promise.resolve(), ttsSrc = null, ttsFailed = false;
+const stopSpeech = () => {
+  speechSynthesis.cancel();
+  ttsAbort.abort(); ttsAbort = new AbortController(); ttsFetch = ttsPlay = Promise.resolve();
+  try { ttsSrc?.stop(); } catch {}
+};
+const serverSpeak = (text, engine, onstart, onend, onerror) => {
+  const { signal } = ttsAbort;
+  actx ??= new (window.AudioContext || window.webkitAudioContext)();
+  const audio = ttsFetch.then(async () => {
+    if (signal.aborted) return null;
+    const res = await fetch("/speak", { method: "POST", signal, headers: { "Content-Type": "application/json", "x-token": $("tok").value }, body: JSON.stringify({ text, engine }) });
+    if (!res.ok) throw new Error("speak failed");
+    return actx.decodeAudioData(await res.arrayBuffer());
+  });
+  ttsFetch = audio.catch(() => {});
+  ttsPlay = ttsPlay.then(async () => {
+    try {
+      const buf = await audio;
+      if (buf && !signal.aborted) await new Promise((ok) => {
+        ttsSrc = actx.createBufferSource(); ttsSrc.buffer = buf; ttsSrc.connect(actx.destination);
+        ttsSrc.onended = ok; onstart(); ttsSrc.start();
+      });
+    } catch { if (!signal.aborted) onerror(); }
+    onend();
+  });
+};
+
 // 画面が暗くなって読み上げが止まるのを防ぐ (Screen Wake Lock。https/localhost のみ)
 let lock = null, wantLock = false;
 const keepAwake = async (on) => {
@@ -200,9 +350,98 @@ document.addEventListener("visibilitychange", () => {
 });
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!SR) log("エラー", "このブラウザは音声認識に対応していません");
 const rec = SR ? new SR() : null;
 if (rec) { rec.lang = "ja-JP"; rec.continuous = true; }   // 無言で認識が終わって開始音が何度も鳴るのを減らす
+// 音声認識の方式。server = このサーバー(LAN内)の Whisper で文字起こし（音声は外へ出ない）/ browser = ブラウザの音声認識
+// （Chrome 等はクラウドへ音声を送る）。サーバーが対応していれば既定は server。選択は端末に保存する
+let serverStt = null;   // サーバーが Whisper に対応しているか（/config で取得）
+let sttPref = localStorage.getItem("stt");   // "server" | "browser" | null(未選択)
+const useServer = () => serverStt && sttPref !== "browser";
+const paintStt = () => {
+  const server = useServer();
+  for (const r of document.querySelectorAll("input[name=stt]")) {
+    r.checked = r.value === (server ? "server" : "browser");
+    r.disabled = r.value === "server" && !serverStt;
+  }
+  const p = $("privacy");
+  p.classList.toggle("safe", server);
+  p.textContent = server
+    ? "音声はこのサーバー（LAN 内）だけで文字起こしします。外部には送られません。"
+    : "⚠ ブラウザの音声認識を使っています。話した音声がブラウザ提供元のクラウドへ送られる場合があります（LAN 内で完結しません）。機密の内容は話さないでください。"
+      + (serverStt === false ? "（このサーバーはローカル音声認識に未対応です）" : "");
+};
+for (const r of document.querySelectorAll("input[name=stt]")) {
+  r.onchange = () => { sttPref = r.value; localStorage.setItem("stt", sttPref); paintStt(); };
+}
+const loadConfig = async () => {
+  try { const c = await api("/config"); serverStt = !!c.whisper; serverTts = c.tts || []; voicevoxCredit = c.voicevoxCredit || ""; }
+  catch { serverStt = false; serverTts = []; }
+  paintStt(); paintTts();
+};
+paintStt();
+
+// サーバー認識: 声を検出して録音し、話し終わったら 16kHz の WAV にして /transcribe へ送る
+const VAD_RMS = 0.02, VAD_END_MS = 1200, SPEECH_MAX_MS = 30_000;
+let micStream = null, sttStopFn = null;
+const toWav = (chunks, rate) => {
+  const n = chunks.reduce((a, c) => a + c.length, 0), src = new Float32Array(n);
+  let o = 0; for (const c of chunks) { src.set(c, o); o += c.length; }
+  const ratio = rate / 16000, len = Math.floor(n / ratio), buf = new ArrayBuffer(44 + len * 2), v = new DataView(buf);
+  const str = (off, t) => { for (let i = 0; i < t.length; i++) v.setUint8(off + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + len * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, len * 2, true);
+  for (let i = 0; i < len; i++) {   // 平均を取りながら間引く（簡易なダウンサンプリング）
+    const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = a; j < b && j < n; j++) sum += src[j];
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sum / (b - a))) * 0x7fff, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+};
+const serverListen = async () => {
+  const my = gen;
+  try {
+    micStream ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch { log("エラー", "マイクが許可されていません"); stopTalking(); return; }
+  if (!talking || my !== gen || busy || sttStopFn) return;
+  label("聞いてます…(タップで終了)");
+  const src = actx.createMediaStreamSource(micStream), node = actx.createScriptProcessor(4096, 1, 1);
+  let chunks = [], started = false, lastVoice = 0, t0 = 0, closed = false;
+  const close = () => { closed = true; node.onaudioprocess = null; try { src.disconnect(); node.disconnect(); } catch {} sttStopFn = null; };
+  sttStopFn = close;
+  node.onaudioprocess = (ev) => {
+    if (closed) return;
+    const d = new Float32Array(ev.inputBuffer.getChannelData(0));
+    let sum = 0; for (let i = 0; i < d.length; i++) sum += d[i] * d[i];
+    const now = performance.now();
+    if (Math.sqrt(sum / d.length) > VAD_RMS) { lastVoice = now; if (!started) { started = true; t0 = now; resetIdle(); } }
+    if (started) chunks.push(d); else { chunks.push(d); if (chunks.length > 2) chunks.shift(); }   // 話し始める前の少しも残す
+    if (started && (now - lastVoice > VAD_END_MS || now - t0 > SPEECH_MAX_MS)) finish();
+  };
+  src.connect(node); node.connect(actx.destination);   // ScriptProcessor は出力に繋がないと動かない（出力は無音）
+  const finish = async () => {
+    const wav = toWav(chunks, actx.sampleRate); chunks = [];
+    close();
+    if (!talking || my !== gen) return;
+    label("考え中…");
+    ctl = new AbortController();
+    try {
+      const res = await fetch("/transcribe", { method: "POST", signal: ctl.signal, headers: { "Content-Type": "audio/wav", "x-token": $("tok").value }, body: wav });
+      const r = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(res.status === 401 ? "合言葉が違うか、ロックされています" : r.error || "文字起こしに失敗しました");
+      if (!talking || my !== gen) return;
+      const text = String(r.text || "").trim();
+      if (!text) return listen();   // 無音・雑音だけだった
+      ask(text);
+    } catch (err) {
+      if (!talking || my !== gen) return;
+      log("エラー", err.name === "TypeError" ? "サーバーに届きません" : err.message);
+      stopTalking();
+    }
+  };
+};
+const sttStop = () => { rec?.abort(); sttStopFn?.(); };
+
 // 連続会話モード: 聞く → 質問 → 読み上げ → また聞く を繰り返す。もう一度タップで終了
 let talking = false;
 const label = (t) => {
@@ -211,6 +450,7 @@ const label = (t) => {
 };
 const listen = () => {
   if (!talking || busy) return;
+  if (useServer()) return void serverListen();
   try { rec.start(); label("聞いてます…(タップで終了)"); } catch {}
 };
 // 無言が10分続いたら自動で会話を終了する(発話するたびにタイマーをリセット)
@@ -224,7 +464,7 @@ let gen = 0, ctl = null;   // 会話の世代と進行中リクエスト(終了�
 const stopTalking = () => {
   gen++; ctl?.abort(); ctl = null; stopBeep();
   talking = false; setBusy(false); clearTimeout(idleTimer);
-  rec.abort(); speechSynthesis.cancel(); keepAwake(false); label("🎤 会話を始める");
+  sttStop(); stopSpeech(); keepAwake(false); label("🎤 会話を始める");
 };
 // 考え中の無音が不安にならないよう、回答が来るまで5秒ごとに小さな音を鳴らす
 let actx = null, beepTimer = null;
@@ -250,8 +490,8 @@ const startBeep = () => { stopBeep(); beep(); beepTimer = setInterval(beep, 5000
 const stopBeep = () => { clearInterval(beepTimer); beepTimer = null; };
 label("🎤 会話を始める");
 $("btn").onclick = () => {
-  if (!rec) return;
   if (talking) return stopTalking();
+  if (!rec && !useServer()) return log("エラー", "このブラウザは音声認識に対応していません（サーバーの音声認識も未設定です）");
   if (!$("repo").value) return log("エラー", "先に合言葉を入れて「接続」し、リポジトリを選んでください");
   actx ??= new (window.AudioContext || window.webkitAudioContext)();
   actx.resume?.();
@@ -269,13 +509,18 @@ if (rec) {
   rec.onerror = (e) => {
     if (REC_ERRORS[e.error]) { log("エラー", REC_ERRORS[e.error]); stopTalking(); }
   };
-  rec.onresult = async (e) => {
+  rec.onresult = (e) => {
     const r = e.results[e.resultIndex];
-    if (busy || !r.isFinal) return;
-    const text = r[0].transcript;
+    if (busy || !r.isFinal || useServer()) return;
+    ask(r[0].transcript);
+  };
+}
+// 質問を送って、回答を読み上げる（ブラウザ認識・サーバー認識のどちらからも呼ばれる）
+const ask = async (text) => {
+  {
     const my_agent = agent, my_repo = curRepo();   // 質問は開始時のAI・リポジトリで扱い、履歴もそこに残す
     const log = (who, s) => globalLog(who, s, my_agent, my_repo);
-    setBusy(true); rec.stop();   // 回答中はマイクを閉じる
+    setBusy(true); rec?.stop();   // 回答中はマイクを閉じる（サーバー認識は聞き終えた時点で閉じている）
     const my = gen, alive = () => talking && my === gen;   // 終了/再開されたら古い応答は捨てる
     resetIdle();
     log("あなた", text); label("考え中…"); startBeep();
@@ -288,7 +533,7 @@ if (rec) {
       if (pending > 0) wd = setTimeout(() => {
         if (over || !alive()) return;
         log("システム", "読み上げが止まったので次へ進みます");
-        pending = 0; finished = true; speechSynthesis.cancel(); done();
+        pending = 0; finished = true; stopSpeech(); done();
       }, ms);
     };
     const finish = () => { if (finished && pending === 0) done(); };
@@ -296,20 +541,42 @@ if (rec) {
     const clean = (t) => t
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/https?:\/\/\S+|file:\/\/\S+/g, "")
       .replace(/```[\s\S]*?```/g, "").replace(/[`*#>]/g, "").replace(/^\s*[-・]\s+/gm, "");
+    // 1文の読み上げが終わった（失敗・中断を含む）
+    const spoken = () => {
+      if (over || !alive()) return;
+      if (pending > 0) { pending--; ests.shift(); }
+      kick(ests[0]); finish();
+      if (!over && !finished && pending === 0) { label("考え中…"); startBeep(); }
+    };
+    const queued = (est) => { stopBeep(); pending++; ests.push(est); label("話してます…"); if (pending === 1) kick(est); };
     const speak = (t) => {
       t = clean(t).trim();
       if (!t || !alive() || over) return;
+      const engine = serverEngine();
+      if (engine) {
+        if (serverTts && !serverTts.includes(engine)) return;
+        for (const part of t.match(/[\s\S]{1,200}/g)) {
+          const est = 70_000 + part.length * 500;   // 合成の待ち時間も含める
+          queued(est);
+          serverSpeak(part, engine, () => kick(ests[0] ?? est), spoken, () => {
+            if (ttsFailed) return;
+            ttsFailed = true; log("システム", "サーバーの音声合成に失敗しました。文字で表示します");
+          });
+        }
+        return;
+      }
+      const { local, voice } = jaVoice();
+      if (!willSpeak(local)) {
+        // 端末内の音声が無くて黙る場合は一度だけ知らせる（自分で「読み上げない」を選んだ場合は出さない）
+        if (!local && ttsPref !== "text" && !ttsNoticed) { ttsNoticed = true; push_({ repo: my_repo, agent: my_agent, who: "システム", s: "この端末では読み上げず、文字だけ表示します（端末内の日本語音声がないため）", btn: "tts" }); }
+        return;
+      }
       const est = 8000 + t.length * 500;
-      stopBeep(); pending++; ests.push(est); label("話してます…");
-      if (pending === 1) kick(est);
+      queued(est);
       const u = new SpeechSynthesisUtterance(t); u.lang = "ja-JP";
+      if (voice) u.voice = voice;
       u.onstart = () => kick(ests[0] ?? est);
-      u.onend = u.onerror = () => {
-        if (over) return;
-        if (pending > 0) { pending--; ests.shift(); }
-        kick(ests[0]); finish();
-        if (!over && !finished && pending === 0) { label("考え中…"); startBeep(); }
-      };
+      u.onend = u.onerror = spoken;
       speechSynthesis.speak(u);
     };
     const pushError = (m) => { stopBeep(); log("エラー", m); const keep = full; push(m + "。"); full = keep; };   // 読み上げるが、AIの発話としては記録しない
@@ -325,7 +592,7 @@ if (rec) {
       lastProg = m; log("システム", m); if (pending === 0) label(m + "…");
       if (!acked && !full) { acked = true; speak("調べています。"); }
     };
-    ctl = new AbortController();
+    ctl = new AbortController(); ttsFailed = false;
     try {
       const res = await fetch("/ask", {
         method: "POST", signal: ctl.signal,
@@ -366,6 +633,6 @@ if (rec) {
       speak(rest); rest = ""; push(m + "。");   // 画面を見ていなくても分かるよう、読み上げる
       finished = true; finish();
     }
-  };
-}
+  }
+};
 </script>

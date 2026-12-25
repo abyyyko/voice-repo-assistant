@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24  # server.ts を型除去のみで直接実行するため 24 以上が必要
+      - name: repo-history のテスト
+        run: bash server/repo-history.test.sh
+      - name: server.ts の結合テスト
+        run: node --test server/server.test.ts
