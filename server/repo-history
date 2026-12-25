@@ -10,6 +10,8 @@
 #   repo-history show  [--stat|--name-only|--name-status|-s] [<commit>] [-- <path>...]
 #   repo-history diff  [--stat|--name-only|--name-status|--shortstat] <commit> [<commit>] [-- <path>...]
 #   repo-history blame [-L 開始,終了] [<commit>] -- <path>
+#   repo-history branches [--max-count=N]   # 最終コミットが新しい順
+#   repo-history tags     [--max-count=N]   # 作成日が新しい順
 set -euo pipefail
 
 ROOT="/home/voicebot/repos"   # テストでは sed で差し替える
@@ -77,10 +79,12 @@ check_value() {  # オプションの値（正規表現・日付など）
 
 sub="${1:-}"
 [[ $# -gt 0 ]] && shift
-[[ "$sub" =~ ^(log|show|diff|blame)$ ]] || die "使えるのは log / show / diff / blame のみです"
+[[ "$sub" =~ ^(log|show|diff|blame|branches|tags)$ ]] || die "使えるのは log / show / diff / blame / branches / tags のみです"
 
 opts=(); revs=(); paths=(); count="$DEFAULT_COUNT"; blame_range=""; seen_dd=0
 for a in "$@"; do
+  # 一覧系は件数の指定だけを受け付ける（リビジョンやパスは使わない）
+  [[ ! "$sub" =~ ^(branches|tags)$ || "$a" == --max-count=* ]] || die "指定できるのは --max-count=N のみです: $a"
   if (( seen_dd )); then check_path "$a"; paths+=("$a"); continue; fi
   case "$a" in
     --) seen_dd=1 ;;
@@ -97,7 +101,7 @@ for a in "$@"; do
     -S?*)
       [[ "$sub" == log ]] || die "このサブコマンドでは使えません: $a"; check_value "${a#-S}"; opts+=("$a") ;;
     --max-count=*)
-      [[ "$sub" == log ]] || die "このサブコマンドでは使えません: $a"
+      [[ "$sub" =~ ^(log|branches|tags)$ ]] || die "このサブコマンドでは使えません: $a"
       [[ "${a#*=}" =~ ^[0-9]{1,4}$ ]] || die "--max-count は数値のみです"
       count="${a#*=}"; (( count >= 1 )) || die "--max-count は 1 以上です"
       (( count <= MAX_COUNT )) && : || count="$MAX_COUNT" ;;
@@ -112,6 +116,21 @@ for a in "$@"; do
 done
 
 case "$sub" in
+  branches|tags)
+    # 出力した名前は、そのまま log / diff などのリビジョンに指定できる
+    if [[ "$sub" == branches ]]; then
+      ref=refs/remotes/origin; sort=-committerdate; date='%(committerdate:short)'
+    else
+      ref=refs/tags; sort=-creatordate; date='%(creatordate:short)'
+    fi
+    # origin/HEAD は別名（symref）なので除く
+    list="$(timeout "$TIMEOUT_SEC" "${GIT[@]}" for-each-ref --sort="$sort" \
+      --format="%(if)%(symref)%(then)%(else)%(refname:short) $date %(subject)%(end)" "$ref")" || die "一覧を取得できません"
+    list="$(sed '/^$/d' <<<"$list")"
+    total=0; [[ -z "$list" ]] || total="$(wc -l <<<"$list")"
+    out="全 $total 件"; (( total <= count )) || out+="（新しい順に $count 件を表示）"
+    (( total == 0 )) || out+=$'\n'"$(head -n "$count" <<<"$list")"
+    ;;
   log)
     (( ${#revs[@]} <= 5 )) || die "リビジョンは5個までです"
     cmd=("${GIT[@]}" log --no-ext-diff --no-textconv --no-show-signature --date=short
@@ -135,7 +154,7 @@ case "$sub" in
 esac
 
 # 出力は MAX_BYTES で打ち切り、実行は TIMEOUT_SEC で打ち切る（git 側は SIGPIPE で終わるので失敗扱いにしない）
-out="$(timeout "$TIMEOUT_SEC" "${cmd[@]}" 2>&1 | head -c $((MAX_BYTES + 1)) || true)"
+[[ "$sub" =~ ^(branches|tags)$ ]] || out="$(timeout "$TIMEOUT_SEC" "${cmd[@]}" 2>&1 | head -c $((MAX_BYTES + 1)) || true)"
 if (( ${#out} > MAX_BYTES )); then
   printf '%s\n' "${out:0:MAX_BYTES}"
   echo "...（出力が長いため ${MAX_BYTES} 文字で打ち切りました。期間やパスを絞って再実行してください）"

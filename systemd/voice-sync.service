@@ -1,7 +1,7 @@
 [Service]
 Type=oneshot
 User=voicebot
-ExecStart=/bin/bash -c 'for d in /home/voicebot/repos/*/; do git -C "$d" fetch origin && git -C "$d" reset --hard @{u}; done'
+ExecStart=/bin/bash -c 'for d in /home/voicebot/repos/*/; do git -C "$d" fetch --prune origin && git -C "$d" reset --hard @{u}; done'
 Environment=GIT_CONFIG_GLOBAL=/dev/null
 NoNewPrivileges=true
 ProtectSystem=strict
