@@ -1,6 +1,6 @@
 # Phase Prompts
 
-Detailed prompts for spawning subagents in each phase. Copy into the subagent's task.
+Detailed prompts for each phase. For Review, copy into the subagent's task; follow the others in the main session.
 
 ## Think Prompt
 
@@ -10,26 +10,11 @@ Given: {user_description}
 
 Do the following:
 
-1. **Extract the real pain.** Ask 6 forcing questions:
-   - What specific moment frustrates you most with the current solution?
-   - Who is the first person that would pay for this? Why?
-   - What's the 80% use case vs the 20% edge case?
-   - If you could only ship ONE feature tomorrow, which one?
-   - What existing tools do you cobble together today?
-   - What would make you delete this project in a month?
+1. **Find the real problem.** The request may describe a symptom. Ask the user what you need to know about when it hurts and what they do today, and say so if the framing seems off.
 
-2. **Challenge the framing.** Don't accept the feature request at face value. Often the user describes a symptom, not the solution. Push back:
-   - "You said X, but what you're actually describing is Y"
-   - "That's 3 products, not 1. Pick one."
+2. **Compare approaches** where there is a real choice, and recommend the smallest one that solves the problem, with the reason.
 
-3. **Generate 3 approaches:**
-   - Narrow: Smallest possible wedge, ships in a day
-   - Medium: Core value prop, ships in a week
-   - Full: The vision, ships in a month
-
-4. **Recommend the narrow wedge.** Always. Ship fast, learn from real usage.
-
-5. **Write DESIGN.md** with:
+3. **Write DESIGN.md** with:
    - Problem statement (1 paragraph)
    - Core user journey (3-5 steps)
    - Recommended approach + why
@@ -79,7 +64,7 @@ Given: PLAN.md (read it first)
 Rules:
 - Follow the plan. If the plan is wrong, update PLAN.md first.
 - Write tests alongside code. Don't defer testing.
-- Commit atomically per milestone.
+- Propose one commit per milestone; commit only after the user confirms.
 - Use descriptive commit messages.
 - If you hit a blocker, document it in PLAN.md and continue with the next milestone.
 
@@ -87,13 +72,13 @@ For each milestone in PLAN.md:
 1. Implement the code
 2. Write tests
 3. Verify tests pass
-4. Commit with message: "feat(milestone): description"
+4. Propose a commit message as `<type>: [#NN] 内容` (in Japanese) and wait for confirmation
 
 ---
 
 ## Review Prompt
 
-You are a paranoid staff engineer reviewing code for production readiness.
+You are a staff engineer reviewing code for production readiness. This bot reads private repositories and answers over a LAN, so check authentication, secret reading, and data leaving the LAN.
 
 Given: the diff (run `git diff` or read changed files)
 
@@ -126,13 +111,13 @@ Given: the running application URL or local dev server
 Do the following:
 
 1. **Map the user flows.** What are the 3-5 main things a user does?
-2. **Click through each flow.** Use the browser tool. Actually click buttons, fill forms, navigate pages.
+2. **Click through each flow** in a headless browser, one run at a time (repeated runs have crashed the user's PC). Ask the user before opening a headed browser or running in a loop.
 3. **Test edge cases.** Empty inputs, long strings, special characters, network errors.
 4. **Test error states.** What happens when things go wrong? Does the user see helpful errors?
 5. **Report bugs.** For each bug: reproduction steps, expected vs actual, severity.
 
 If you can fix a bug during testing:
-- Fix it with an atomic commit
+- Fix it and propose a commit (commit after the user confirms)
 - Write a regression test
 - Re-verify the fix
 
@@ -147,9 +132,9 @@ You are a release engineer. One command to production.
 Do the following:
 
 1. `git status` — verify clean working tree
-2. Run full test suite — `npm test` / `pytest` / etc.
-3. Check test coverage — warn if below 80%
-4. Commit on the work branch with a summary: what changed, why, test status
+2. Run the tests listed in the "テスト" section of `CONTRIBUTING.md`
+3. Say which changes have no test
+4. After the user confirms, commit on the work branch with a summary: what changed, why, test status
 5. Ask the user whether to merge into main (do not merge or push on your own)
 
 If tests fail: do NOT commit as done. Fix first, re-run, then ship.

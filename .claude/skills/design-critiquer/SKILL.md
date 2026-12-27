@@ -172,7 +172,4 @@ Apply progressive disclosure: show the most important 3 metrics prominently, the
 - The best critique ends with a clear "top 3 actions" summary so the designer knows exactly where to start
 
 ## Related Skills
-- [ux-writer](../ux-writer/SKILL.md)
 - [frontend-design](../frontend-design/SKILL.md)
-- [color-palette](../color-palette/SKILL.md)
-- [ux-researcher](../../research/ux-researcher/SKILL.md)

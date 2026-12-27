@@ -1,15 +1,15 @@
 ---
 name: dev-workflow
-description: Structured development workflow inspired by Garry Tan's gstack. Use for sizable new features or design decisions (NOT for small fixes such as copy changes or single-venue tweaks). Use when the user wants to build a feature, start a project, do a code review, or ship code with a disciplined Think → Plan → Build → Review → Test → Ship process. 日本語の依頼でも使う: 「機能を追加して」「実装して」「設計して」「画面/ページ/APIを追加」「tasks.md の項目に着手」など、複数ファイルにまたがる変更や設計判断を伴う作業。Triggers on phrases like "start a project", "build a feature", "dev workflow", "ship code", "code review workflow", "plan and build", "structured development". Also useful when the user wants to run a disciplined development process with role-based subagents for analysis, design, review, QA, and release.
+description: Structured development workflow inspired by Garry Tan's gstack. Use for sizable new features or design decisions (NOT for small fixes such as copy changes or single-venue tweaks). Use when the user wants to build a feature, start a project, do a code review, or ship code with a disciplined Think → Plan → Build → Review → Test → Ship process. 日本語の依頼でも使う: 「機能を追加して」「実装して」「設計して」「画面/ページ/APIを追加」「Issue に着手」など、複数ファイルにまたがる変更や設計判断を伴う作業。Triggers on phrases like "start a project", "build a feature", "dev workflow", "ship code", "code review workflow", "plan and build", "structured development".
 ---
 
 # Dev Workflow — Structured Development Sprint
 
 > **このリポジトリでの補足**
 > - 各フェーズ完了時にユーザー確認を取り、実装は小さい単位で進める（`CLAUDE.md` 準拠）。
-> - 作業は `git switch -c <branch>` で切ったブランチで行う（main へ直接コミットしない）。`DESIGN.md` / `PLAN.md` はリポジトリ直下に置き、コミットしない。
-> - このリポジトリには git remote が無く、PR・`gh` は使えない。Shipフェーズは「テスト → 作業ブランチへコミット → main へマージしてよいかをユーザーに確認」とし、マージ・push はユーザーの承認後に行う。
-> - コミットメッセージは既存履歴に合わせる（英語・命令形の1行目、必要なら本文）。
+> - 作業は `CLAUDE.md` の指定どおり worktree の作業ブランチで行う（main へ直接コミットしない）。`DESIGN.md` / `PLAN.md` はその直下に置き、コミットしない。
+> - Shipフェーズは「テスト → 作業ブランチへコミット → push して PR を作り、squash merge」とし、コミット・push・マージは `CLAUDE.md` に従い各段階でユーザーに確認する。
+> - コミットメッセージは `CLAUDE.md` の形式（日本語、`<type>: [#NN] 内容`）。
 > - Review・Test は、変更が音声入出力に関わる場合、実機（ブラウザ・スマホ）での確認が必要なことをユーザーに伝える。
 > - 開始時に `LEARNINGS.md` を読み、過去の詰まりを避ける。Ship完了後に、詰まった点・効いた点があれば1〜2行で追記する（なければ追記しない）。同種が3件たまったらこの補足へ1ルールとして昇格し、元の記録は削除する。
 
@@ -38,7 +38,7 @@ A 6-phase development process that turns a vague idea into shipped code. Each ph
 "Run dev-workflow on [feature description]"
 ```
 
-I will walk through each phase, spawning a focused subagent per phase with the right model and prompt.
+I will walk through each phase in the main session, using the prompts in `references/prompts.md`. Review uses a fresh subagent so the diff is read without the builder's assumptions.
 
 ### Partial Sprint
 
@@ -50,14 +50,7 @@ Skip phases when you already have context:
 
 ### Single Phase
 
-Any phase can run standalone:
-
-- `/think` — Reframe the problem, challenge assumptions, write DESIGN.md
-- `/plan` — Architecture, data flow, test strategy, write PLAN.md
-- `/build` — Implement from PLAN.md
-- `/review` — Code review with auto-fix for obvious issues
-- `/test` — Browser testing, regression tests, bug reports
-- `/ship` — Test, commit on the work branch, ask before merging
+Any phase can run standalone; ask for it by name (for example, "run the Review phase").
 
 ## Phase Details
 
@@ -65,12 +58,12 @@ Any phase can run standalone:
 
 **Goal:** Reframe the problem before writing code.
 
-Spawn a subagent (Sonnet) with the Think prompt from `references/prompts.md`. It will:
+In the main session (the questions need the user), follow the Think prompt from `references/prompts.md`:
 
-1. Ask 6 forcing questions about the real pain, not the feature request
+1. Ask about the real pain, not just the feature request
 2. Challenge the framing — "You said X but you actually need Y"
-3. Generate 3 implementation approaches with effort estimates
-4. Recommend the narrowest wedge to ship tomorrow
+3. Compare implementation approaches where there is a real choice
+4. Recommend the smallest one that solves the problem
 5. Write `DESIGN.md` with the distilled product vision
 
 **Key rule:** Listen to the pain, not the feature request. The user says "daily briefing app" but means "personal chief of staff AI."
@@ -79,7 +72,7 @@ Spawn a subagent (Sonnet) with the Think prompt from `references/prompts.md`. It
 
 **Goal:** Lock architecture before building.
 
-Spawn a subagent (Sonnet) with the Plan prompt. It reads `DESIGN.md` and produces `PLAN.md` containing:
+Following the Plan prompt, read `DESIGN.md` and produce `PLAN.md` containing:
 
 1. Architecture diagram (ASCII)
 2. Data flow and state machines
@@ -93,11 +86,11 @@ Spawn a subagent (Sonnet) with the Plan prompt. It reads `DESIGN.md` and produce
 
 **Goal:** Write code from PLAN.md.
 
-Use the main session or spawn a subagent (Haiku for simple, Sonnet for complex). It reads `PLAN.md` and:
+In the main session, read `PLAN.md` and:
 
 1. Implements each milestone in order
 2. Writes tests alongside code (aim for >80% coverage)
-3. Commits atomically per milestone
+3. Proposes one commit per milestone and commits after the user confirms
 4. Updates PLAN.md with implementation notes
 
 **Key rule:** Follow the plan. If the plan is wrong, update PLAN.md first, then code.
@@ -106,7 +99,7 @@ Use the main session or spawn a subagent (Haiku for simple, Sonnet for complex).
 
 **Goal:** Find bugs that pass CI but blow up in production.
 
-Spawn a subagent (Sonnet) with the Review prompt. It:
+Spawn a fresh subagent with the Review prompt. It:
 
 1. Reads the diff against main/develop
 2. Catches logic errors, race conditions, edge cases
@@ -114,15 +107,15 @@ Spawn a subagent (Sonnet) with the Review prompt. It:
 4. Flags completeness gaps and security concerns
 5. Writes a review report
 
-**Key rule:** Be paranoid. Assume the code will be hit by edge cases tomorrow.
+**Key rule:** Look for what tests miss. This bot reads private repositories and answers over a LAN, so check authentication, secret reading, and data leaving the LAN.
 
 ### Phase 5: Test (QA Lead)
 
 **Goal:** Test like a user, not like a developer.
 
-Spawn a subagent (Sonnet) with the Test prompt. It:
+Following the Test prompt:
 
-1. Opens the app in a real browser (use `browser` tool)
+1. Opens the app in a headless browser
 2. Clicks through every user flow
 3. Tests edge cases and error states
 4. Reports bugs with reproduction steps
@@ -143,28 +136,6 @@ Run in main session:
 5. Update project docs
 
 **Key rule:** If tests fail, don't ship. Fix first.
-
-## Model Selection
-
-| Phase | Model | Why |
-|-------|-------|-----|
-| Think | Sonnet | Needs judgment to reframe problems |
-| Plan | Sonnet | Architecture decisions need reasoning |
-| Build | Haiku/Sonnet | Simple features → Haiku, complex → Sonnet |
-| Review | Sonnet | Bug detection needs deep analysis |
-| Test | Sonnet | Browser interaction needs context |
-| Ship | Haiku | Mechanical execution |
-
-## Parallel Sprints
-
-For large projects, run multiple sprints on different branches:
-
-1. Create feature branches for each sprint
-2. Spawn subagents per branch
-3. Each subagent works in isolation
-4. Review and merge sequentially
-
-Max practical parallelism: 3-5 sprints (limited by context management).
 
 ## Output Files
 
