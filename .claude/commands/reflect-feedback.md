@@ -14,9 +14,10 @@ Claude との会話で受けた指摘のうち、まだドキュメントに無�
 
 ## Step 1: 指摘の収集
 
-- ローカル会話（`~/.claude/projects/-home-USER-repository-voicebot/*.jsonl`。無ければスキップ）
+- ローカル会話（`~/.claude/projects/` 配下の、リポジトリの絶対パスの `/` を `-` に置換した名前のディレクトリ。無ければスキップ）
   ```bash
-  find ~/.claude/projects/-home-USER-repository-voicebot -maxdepth 1 -name '*.jsonl' -newermt <開始日> \
+  DIR=~/.claude/projects/$(git rev-parse --show-toplevel | tr / -)
+  find "$DIR" -maxdepth 1 -name '*.jsonl' -newermt <開始日> \
     -exec jq -r 'select(.type=="user" and (.message.content|type)=="string") | .message.content' {} +
   ```
   - `<command-` や `<local-command-` で始まるメッセージ（コマンド呼び出しとその出力）は除く
