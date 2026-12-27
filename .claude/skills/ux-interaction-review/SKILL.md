@@ -1,6 +1,6 @@
 ---
 name: ux-interaction-review
-description: "Interaction design review: state coverage, feedback patterns, timing, keyboard behavior, error recovery, and progressive disclosure. Use when reviewing how an interface works mechanically and whether interactions are well-designed for use. For Nielsen heuristics and WCAG checks, use ux-review."
+description: "Interaction design review: state coverage, feedback patterns, timing, keyboard behavior, error recovery, and progressive disclosure. Use when reviewing how an interface works mechanically and whether interactions are well-designed for use."
 keywords:
   - interaction design
   - state coverage
@@ -38,13 +38,13 @@ This skill covers the "how does it work?" axis: state coverage, feedback pattern
 - PR reviews that touch interactive code
 - Design system component reviews
 
-Do NOT use for purely visual/aesthetic concerns (typography, color palettes, spacing rhythm) or for mapping the user's emotional journey across sessions. Use `design-journey-review` for those. For a Nielsen heuristic scan or WCAG accessibility checks, use `ux-review`.
+Do NOT use for purely visual/aesthetic concerns (typography, color palettes, spacing rhythm) or for mapping the user's emotional journey across sessions. For a Nielsen heuristic scan or WCAG accessibility checks, use `design-critiquer`.
 
 ## Quick Reference
 
 | Task | Load reference |
 | --- | --- |
-| State patterns and micro-interaction specs | `skills/ux-interaction-review/references/state-and-interaction-patterns.md` |
+| State patterns and micro-interaction specs | `references/state-and-interaction-patterns.md` |
 
 ## Workflow
 
