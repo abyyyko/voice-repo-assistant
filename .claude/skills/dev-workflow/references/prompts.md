@@ -96,7 +96,7 @@ For each issue found:
 - Description of the problem
 - Suggested fix (if obvious)
 
-Auto-fix: Nits and obvious issues (unused imports, formatting). Flag everything else.
+Do not edit files. List nits and obvious issues (unused imports, formatting) for the main session to fix, and flag everything else.
 
 Output: Review report with categorized findings.
 

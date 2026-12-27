@@ -103,7 +103,7 @@ Spawn a fresh subagent with the Review prompt. It:
 
 1. Reads the diff against main/develop
 2. Catches logic errors, race conditions, edge cases
-3. Auto-fixes obvious issues (formatting, unused imports)
+3. Lists obvious fixes (formatting, unused imports) for the main session to apply
 4. Flags completeness gaps and security concerns
 5. Writes a review report
 
