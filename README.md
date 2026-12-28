@@ -103,6 +103,7 @@ Tailscale の導入（公式 apt リポジトリ）、`tailscale up`（未ログ
 | `LAN_IP` | （必須） | 待ち受けるサーバーの LAN アドレス（未設定だと起動しない）。`setup.sh` が書き込む |
 | `PORT` | `8443` | 待ち受けポート |
 | `REPOS_DIR` | `/home/voicebot/repos` | 参照するリポジトリの置き場 |
+| `SESSIONS_FILE` | `sessions.json`（実行ディレクトリ） | 会話IDの保存先（systemd では `/var/lib/voicebot/sessions.json`）。再起動後も会話を続けるために使う（会話の本文は保存しない） |
 | `QUEUE_WAIT_MS` | `15000` | 他の端末が処理中のとき順番待ちする最大時間（ms）。`0` なら待たず即座に「処理中」を返す |
 | `WHISPER_MODEL` | （未設定） | whisper.cpp の ggml モデルのパス。設定するとサーバー側の音声認識（`POST /transcribe`）が有効になる。`setup-whisper.sh` が書き込む |
 | `WHISPER_BIN` / `WHISPER_LANG` | `whisper-cli` / `ja` | 実行ファイルと認識言語 |

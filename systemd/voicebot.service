@@ -12,6 +12,10 @@ EnvironmentFile=/etc/voicebot.env
 Environment=PATH=/home/voicebot/.local/bin:/usr/local/bin:/usr/bin:/bin
 # claude の設定は .claude.json も含めて、書き込めるディレクトリにまとめる
 Environment=CLAUDE_CONFIG_DIR=/home/voicebot/.claude
+# 会話IDの保存先。サーバーのディレクトリは読み取り専用なので、/var/lib/voicebot に書く
+StateDirectory=voicebot
+StateDirectoryMode=0700
+Environment=SESSIONS_FILE=/var/lib/voicebot/sessions.json
 ExecStart=/usr/local/bin/node server.ts
 Restart=on-failure
 RestartSec=5
